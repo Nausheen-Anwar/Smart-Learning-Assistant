@@ -361,7 +361,7 @@ with st.sidebar:
     # -------------------------------------
 
     tutor_choice = workspace_button(
-        "Ask Question From Above Selected DOcuments",
+        "Ask Question From Above Selected Documents",
         "ws_tutor",
         "Consult tutor for questions and answers about"
         "your selected Learning documents.",
