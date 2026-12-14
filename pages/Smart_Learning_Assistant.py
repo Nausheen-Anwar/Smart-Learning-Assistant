@@ -1,0 +1,1010 @@
+
+import sys
+from pathlib import Path
+from html import escape
+from urllib.parse import quote_plus
+from services.branding import show_header
+
+import streamlit as st
+import streamlit.components.v1 as components
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+sys.path.insert(0, str(ROOT / "src"))
+
+
+from smart_tutor.document_reader import (
+    extract_documents,
+    get_preview_sections,
+)
+
+from smart_tutor.document_manager import (
+    save_uploaded_files,
+    get_library_documents,
+    get_active_documents,
+    save_active_documents,
+    load_selected_documents,
+    delete_document,
+)
+
+from smart_tutor.crew import SmartTutor
+
+from services.export_service import create_docx, create_pdf
+from services.speech_service import create_speech
+
+
+# -----------------------------------------
+# PAGE CONFIGURATION
+# -----------------------------------------
+
+st.set_page_config(
+    page_title="Smart AI Tutor",
+    page_icon="🤖",
+    layout="wide",
+)
+
+
+# -----------------------------------------
+# LOAD EXISTING CSS
+# -----------------------------------------
+
+css_file = ROOT / "static" / "style.css"
+
+if css_file.exists():
+
+    st.markdown(
+        f"<style>{css_file.read_text(encoding='utf-8')}</style>",
+        unsafe_allow_html=True,
+    )
+
+show_header("Smart AI Tutor",
+ "Your personal training assistant")
+
+# -----------------------------------------
+# PAGE HEADING
+# -----------------------------------------
+
+empty_col, top_right = st.columns([5, 1])
+
+with top_right:
+
+    if st.button("← Back to Home", use_container_width=True):
+
+        st.switch_page("app.py")
+
+
+# -----------------------------------------
+# SESSION STATE
+# -----------------------------------------
+
+defaults = {
+    "messages": [],
+    "document_context": "",
+    "active_signature": "",
+    "document_errors": [],
+    "active_selection_initialized": False,
+    "preview_document_id": None,
+    "last_question": "",
+    "latest_tutor_audio": None,
+}
+
+for key, default in defaults.items():
+
+    if key not in st.session_state:
+        st.session_state[key] = default
+
+
+# -----------------------------------------
+# SIDEBAR
+# -----------------------------------------
+
+with st.sidebar:
+
+    st.header("📚 Training Documents")
+
+    # -------------------------------------
+    # UPLOAD DOCUMENTS
+    # -------------------------------------
+
+    uploaded_files = st.file_uploader(
+        "Upload training documents",
+        type=["pdf", "pptx", "docx", "txt", "xlsx"],
+        accept_multiple_files=True,
+        key="training_uploads",
+    )
+
+    if st.button("Save to Library", use_container_width=True):
+
+        if uploaded_files:
+
+            try:
+
+                save_uploaded_files(uploaded_files)
+
+                st.success("Documents saved permanently!")
+
+                st.rerun()
+
+            except Exception as error:
+
+                st.error(f"Could not save documents: {error}")
+
+        else:
+
+            st.warning("Please upload documents first.")
+
+    st.divider()
+
+    # -------------------------------------
+    # SAVED DOCUMENTS
+    # -------------------------------------
+
+    library = get_library_documents()
+
+    st.subheader("📁 Saved Documents")
+
+    if library:
+
+        for document in library:
+
+            name_col, delete_col = st.columns([4, 1])
+
+            with name_col:
+
+                st.write(f"📄 {document['name']}")
+
+            with delete_col:
+
+                if st.button(
+                    "✕",
+                    key=f"delete_{document['id']}",
+                    help="Delete document",
+                ):
+
+                    delete_document(document["id"])
+
+                    st.session_state.messages = []
+                    st.session_state.document_context = ""
+                    st.session_state.active_signature = ""
+                    st.session_state.document_errors = []
+                    st.session_state.preview_document_id = None
+                    st.session_state.last_question = ""
+                    st.session_state.latest_tutor_audio = None
+
+                    st.session_state.active_selection_initialized = False
+
+                    st.rerun()
+
+    else:
+
+        st.info("No documents saved yet.")
+
+    st.divider()
+
+    # -------------------------------------
+    # ACTIVE DOCUMENTS
+    # -------------------------------------
+
+    st.subheader("🎯 Active Documents")
+
+    st.caption(
+        "Tick the documents you want the tutor to use."
+    )
+
+    current_active = get_active_documents()
+
+    if not st.session_state.active_selection_initialized:
+
+        for document in library:
+
+            st.session_state[
+                f"active_{document['id']}"
+            ] = document["id"] in current_active
+
+        st.session_state.active_selection_initialized = True
+
+    selected_now = []
+
+    if library:
+
+        for document in library:
+
+            checkbox_key = f"active_{document['id']}"
+
+            if checkbox_key not in st.session_state:
+
+                st.session_state[checkbox_key] = (
+                    document["id"] in current_active
+                )
+
+            if st.checkbox(
+                document["name"],
+                key=checkbox_key,
+            ):
+
+                selected_now.append(document["id"])
+
+        st.caption(
+            f"{len(selected_now)} document(s) selected"
+        )
+
+        if st.button(
+            "Save Active Selection",
+            use_container_width=True,
+        ):
+
+            save_active_documents(selected_now)
+
+            st.session_state.active_signature = "__reload__"
+
+            st.rerun()
+
+    else:
+
+        st.info(
+            "Upload and save documents to select them here."
+        )
+
+    selected_ids = get_active_documents()
+
+       # -------------------------------------
+    # WORKSPACE VIEW SELECTOR
+    # -------------------------------------
+    st.divider()
+    st.subheader("📖 Choose Your Workspace")
+    # Space between the radio options
+    st.markdown(
+        """
+                <style>
+        .st-key-workspace_view div[role="radiogroup"] {
+            gap: 1.25rem;
+        }
+        /* Bold, larger option names; descriptions stay small */
+        .st-key-workspace_view label [data-testid="stMarkdownContainer"] p {
+            font-size: 1.1rem !important;
+            font-weight: 700 !important;
+        }
+        </style>
+        """,
+        unsafe_allow_html=True,
+    )
+    workspace_view = st.radio(
+        "Select what you want to open",
+        ["Ask Tutor", "Document Preview", "External Resources"],
+        format_func=lambda option: f"**{option}**",  # bold labels
+        captions=[
+            #ai tutor description
+            "Ask questions about your selected training documents. "
+            "Get explanations, Excel formula help and practical "
+            "step-by-step answers based on your uploaded material.",
+            #document preview description
+             "Read and review your uploaded documents. Browse pages, "
+             "slides or worksheets, select text and listen to the content "
+             "without opening a tutor conversation.",
+            #external resources description
+            "Search the internet using Google, Brave, YouTube, Reddit "
+            "or Yahoo to find additional learning materials and "
+            "information beyond your uploaded documents.",
+        ],
+        key="workspace_view",
+        label_visibility="collapsed",  # hides "Select what you want to open"
+    )
+
+    # -------------------------------------
+    # DOCUMENT PREVIEW SELECTOR
+    # -------------------------------------
+
+    st.subheader("👁️ Document Preview")
+
+    active_library_docs = [
+        document
+        for document in library
+        if document["id"] in selected_ids
+    ]
+
+    if active_library_docs:
+
+        preview_options = {
+            document["name"]: document["id"]
+            for document in active_library_docs
+        }
+
+        current_preview_id = (
+            st.session_state.preview_document_id
+        )
+
+        if current_preview_id not in preview_options.values():
+
+            current_preview_id = active_library_docs[0]["id"]
+
+        preview_names = list(preview_options.keys())
+
+        current_preview_name = next(
+            name
+            for name, document_id in preview_options.items()
+            if document_id == current_preview_id
+        )
+
+        chosen_preview_name = st.selectbox(
+            "Choose a document to preview",
+            preview_names,
+            index=preview_names.index(current_preview_name),
+            key="preview_document_selector",
+        )
+
+        st.session_state.preview_document_id = (
+            preview_options[chosen_preview_name]
+        )
+
+    else:
+
+        st.info(
+            "Select and save an Active Document to preview it."
+        )
+    # -------------------------------------
+    # ANSWER LANGUAGE
+    # -------------------------------------
+
+    st.divider()
+
+    language = st.selectbox(
+        "Answer language",
+        ["English", "Hindi"],
+        key="answer_language",
+    )
+
+    # -------------------------------------
+    # VIRTUAL HINDI KEYBOARD
+    # -------------------------------------
+
+    if language == "Hindi":
+
+        st.subheader("⌨️ Virtual Hindi Keyboard")
+
+        keyboard_choice = st.radio(
+            "Would you like to activate the Virtual Hindi Keyboard?",
+            ["No", "Yes"],
+            key="virtual_hindi_keyboard_choice",
+            horizontal=True,
+        )
+
+        if keyboard_choice == "Yes":
+
+            st.link_button(
+                "Open Virtual Hindi Keyboard",
+                "https://vkboard.com/virtual-hindi-keyboard/#google_vignette",
+                use_container_width=True,
+            )
+
+            st.caption(
+                "The keyboard opens on the VKBoard website. "
+                "Type there, copy your Hindi text, and paste it "
+                "into the question box."
+            )
+
+    # -------------------------------------
+    # CLEAR CHAT
+    # -------------------------------------
+
+    st.divider()
+
+    if st.button(
+        "Clear Chat",
+        use_container_width=True,
+    ):
+
+        st.session_state.messages = []
+        st.session_state.last_question = ""
+        st.session_state.latest_tutor_audio = None
+
+        st.rerun()
+
+
+# -----------------------------------------
+# LOAD ACTIVE DOCUMENTS
+# -----------------------------------------
+
+current_signature = "|".join(
+    sorted(selected_ids)
+)
+
+if current_signature != st.session_state.active_signature:
+
+    st.session_state.messages = []
+    st.session_state.document_context = ""
+    st.session_state.active_signature = current_signature
+    st.session_state.document_errors = []
+    st.session_state.last_question = ""
+    st.session_state.latest_tutor_audio = None
+
+    if selected_ids:
+
+        with st.spinner("Reading selected documents..."):
+
+            try:
+
+                active_files = load_selected_documents(
+                    selected_ids
+                )
+
+                document_text, errors = extract_documents(
+                    active_files
+                )
+
+                st.session_state.document_context = document_text
+                st.session_state.document_errors = errors
+
+            except Exception as error:
+
+                st.error(
+                    f"Document processing failed: {error}"
+                )
+
+
+# -----------------------------------------
+# DOCUMENT PROCESSING WARNINGS
+# -----------------------------------------
+
+for error in st.session_state.document_errors:
+
+    st.warning(error)
+
+
+# -----------------------------------------
+# EXTERNAL RESOURCES WORKSPACE
+# -----------------------------------------
+
+if workspace_view == "External Resources":
+
+    st.header("🌐 External Resources")
+
+    st.caption(
+        "Search the web using your preferred search engine."
+    )
+
+
+    search_query = st.text_input(
+        "What would you like to search?",
+        value=st.session_state.last_question,
+        key="external_workspace_query",
+        placeholder="Enter your question or search topic...",
+    )
+
+    search_engine = st.selectbox(
+        "Choose a search engine",
+        [
+            "Google",
+            "Brave Search",
+            "YouTube",
+            "Reddit",
+            "Yahoo",
+        ],
+        key="external_workspace_engine",
+    )
+
+    search_urls = {
+        "Google": "https://www.google.com/search?q=",
+        "Bing": "https://www.bing.com/search?q=",
+        "Brave Search": "https://search.brave.com/search?q=",
+        "YouTube": "https://www.youtube.com/results?search_query=",
+        "Reddit": "https://www.reddit.com/search/?q=",
+        "Yahoo": "https://search.yahoo.com/search?p=",
+    }
+
+    if search_query.strip():
+
+        search_url = (
+            search_urls[search_engine]
+            + quote_plus(search_query.strip())
+        )
+
+        st.link_button(
+            "🔍 Search Now",
+            search_url,
+            use_container_width=True,
+        )
+
+    else:
+
+        st.info(
+            "Enter a search question to get started."
+        )
+
+    st.stop()
+
+
+# -----------------------------------------
+# DOCUMENT PREVIEW
+# -----------------------------------------
+
+if workspace_view == "Document Preview":
+
+    if selected_ids and st.session_state.preview_document_id:
+
+        preview_files = load_selected_documents(
+            [st.session_state.preview_document_id]
+        )
+
+        if preview_files:
+
+            preview_file = preview_files[0]
+
+            st.subheader(
+                f"👁️ Preview: {preview_file.name}"
+            )
+
+            try:
+
+                preview_sections = get_preview_sections(
+                    preview_file
+                )
+
+                if preview_sections:
+
+                    section_titles = [
+                        title
+                        for title, content in preview_sections
+                    ]
+
+                    selected_section_index = st.selectbox(
+                        "Choose a page, slide, paragraph, line or worksheet",
+                        range(len(section_titles)),
+                        format_func=lambda index: section_titles[index],
+                        key=(
+                            f"preview_section_"
+                            f"{st.session_state.preview_document_id}"
+                        ),
+                    )
+
+                    section_title, section_text = preview_sections[
+                        selected_section_index
+                    ]
+
+                    if section_text.strip():
+
+                        safe_title = escape(section_title)
+                        safe_text = escape(section_text)
+
+                        # Detect Hindi or English from preview text only.
+                        # This does not use the Answer Language dropdown.
+
+                        hindi_characters = sum(
+                            1 for char in section_text
+                            if "\u0900" <= char <= "\u097F"
+                        )
+
+                        speech_language = (
+                            "hi-IN"
+                            if hindi_characters > 0
+                            else "en-US"
+                        )
+
+                        preview_html = f"""
+                        <div style="
+                            font-family: Arial, sans-serif;
+                            background: white;
+                            border: 1px solid #dfe4ea;
+                            border-radius: 8px;
+                            padding: 16px;
+                            color: #263445;
+                        ">
+
+                            <div style="
+                                font-weight:700;
+                                margin-bottom:12px;
+                            ">
+                                {safe_title}
+                            </div>
+
+                            <div
+                                id="previewText"
+                                style="
+                                    max-height:360px;
+                                    overflow:auto;
+                                    line-height:1.7;
+                                    white-space:pre-wrap;
+                                    user-select:text;
+                                    padding:10px;
+                                    border:1px solid #eeeeee;
+                                "
+                            >{safe_text}</div>
+
+                            <div style="
+                                display:flex;
+                                flex-wrap:wrap;
+                                gap:8px;
+                                margin-top:14px;
+                            ">
+
+                                <button onclick="readSelectedText()">
+                                    🔊 Read Selected Text
+                                </button>
+
+                                <button onclick="readCompleteSection()">
+                                    ▶ Read Complete Section
+                                </button>
+
+                                <button onclick="speechSynthesis.pause()">
+                                    ⏸ Pause
+                                </button>
+
+                                <button onclick="speechSynthesis.resume()">
+                                    ▶ Resume
+                                </button>
+
+                                <button onclick="speechSynthesis.cancel()">
+                                    ■ Stop
+                                </button>
+
+                                <label>
+                                    Speed:
+
+                                    <select id="speechRate">
+                                        <option value="0.75">0.75x</option>
+                                        <option value="1" selected>1x</option>
+                                        <option value="1.25">1.25x</option>
+                                        <option value="1.5">1.5x</option>
+                                    </select>
+                                </label>
+
+                            </div>
+
+                            <div
+                                id="speechStatus"
+                                style="
+                                    margin-top:10px;
+                                    font-size:12px;
+                                    color:#5b7796;
+                                "
+                            >
+                                Select text with your mouse and click
+                                Read Selected Text.
+                            </div>
+
+                        </div>
+
+                        <script>
+
+                        const speechLanguage = "{speech_language}";
+
+                        function speakText(text) {{
+
+                            if (!text.trim()) {{
+
+                                document.getElementById(
+                                    "speechStatus"
+                                ).innerText =
+                                    "Please select some text first.";
+
+                                return;
+                            }}
+
+                            window.speechSynthesis.cancel();
+
+                            const utterance =
+                                new SpeechSynthesisUtterance(text);
+
+                            utterance.lang = speechLanguage;
+
+                            utterance.rate = parseFloat(
+                                document.getElementById(
+                                    "speechRate"
+                                ).value
+                            );
+
+                            utterance.onstart = function() {{
+
+                                document.getElementById(
+                                    "speechStatus"
+                                ).innerText = "Reading aloud...";
+
+                            }};
+
+                            utterance.onend = function() {{
+
+                                document.getElementById(
+                                    "speechStatus"
+                                ).innerText = "Finished reading.";
+
+                            }};
+
+                            utterance.onerror = function() {{
+
+                                document.getElementById(
+                                    "speechStatus"
+                                ).innerText =
+                                    "Speech could not be played.";
+
+                            }};
+
+                            window.speechSynthesis.speak(utterance);
+                        }}
+
+                        function readSelectedText() {{
+
+                            const selectedText =
+                                window.getSelection().toString();
+
+                            speakText(selectedText);
+                        }}
+
+                        function readCompleteSection() {{
+
+                            const completeText =
+                                document.getElementById(
+                                    "previewText"
+                                ).innerText;
+
+                            speakText(completeText);
+                        }}
+
+                        </script>
+                        """
+
+                        components.html(
+                            preview_html,
+                            height=530,
+                            scrolling=True,
+                        )
+
+                    else:
+
+                        st.info(
+                            "No extractable text is available in this section."
+                        )
+
+                else:
+
+                    st.info(
+                        "No readable text was found in this document."
+                    )
+
+            except Exception as error:
+
+                st.warning(
+                    f"Could not preview this document: {error}"
+                )
+
+            if preview_file.name.lower().endswith(".pdf"):
+
+                st.caption(
+                    "Scanned or image-only PDFs do not contain "
+                    "selectable text. OCR is not used in this feature."
+                )
+
+        else:
+
+            st.warning(
+                "The selected preview document could not be loaded."
+            )
+
+    else:
+
+        st.info(
+            "Please select and save at least one Active Document "
+            "to preview it."
+        )
+
+    st.stop()
+
+
+# -----------------------------------------
+# TUTOR CHAT
+# -----------------------------------------
+
+st.header("💬 Ask Your Tutor")
+
+if not selected_ids:
+
+    st.info(
+        "Select at least one document using the checkboxes "
+        "in the sidebar, then click Save Active Selection."
+    )
+
+elif not st.session_state.document_context.strip():
+
+    st.warning(
+        "No readable text was found in the selected documents."
+    )
+
+else:
+
+    st.success(
+        f"Your tutor is ready! Using {len(selected_ids)} active document(s)."
+    )
+
+    # -------------------------------------
+    # DISPLAY PREVIOUS MESSAGES
+    # -------------------------------------
+
+    for message in st.session_state.messages:
+
+        with st.chat_message(message["role"]):
+
+            st.markdown(message["content"])
+
+    # -------------------------------------
+    # CHAT INPUT
+    # -------------------------------------
+
+    question = st.chat_input(
+        "Ask something about your training material..."
+    )
+
+    if question:
+
+        st.session_state.latest_tutor_audio = None
+
+        st.session_state.last_question = question
+
+        st.session_state.messages.append(
+            {
+                "role": "user",
+                "content": question,
+            }
+        )
+
+        with st.chat_message("user"):
+
+            st.markdown(question)
+
+        with st.chat_message("assistant"):
+
+            with st.spinner(
+                "Your tutor is preparing a practical, step-by-step answer..."
+            ):
+
+                try:
+
+                    tutor = SmartTutor()
+
+                    result = tutor.crew().kickoff(
+                        inputs={
+                            "document_context": (
+                                st.session_state.document_context
+                            ),
+                            "question": question,
+                            "language": language,
+                        }
+                    )
+
+                    answer = result.raw
+
+                    st.markdown(answer)
+
+                    st.session_state.messages.append(
+                        {
+                            "role": "assistant",
+                            "content": answer,
+                        }
+                    )
+
+                except Exception as error:
+
+                    st.error(
+                        f"Something went wrong: {error}"
+                    )
+
+
+# -----------------------------------------
+# DOWNLOAD AND TEXT-TO-SPEECH
+# -----------------------------------------
+
+assistant_messages = [
+    item["content"]
+    for item in st.session_state.messages
+    if item["role"] == "assistant"
+]
+
+if assistant_messages:
+
+    latest_answer = assistant_messages[-1]
+
+    st.divider()
+
+    st.subheader("Save or listen to this answer")
+
+    download_col1, download_col2, download_col3, listen_col = (
+        st.columns(4)
+    )
+
+    # -------------------------------------
+    # TXT DOWNLOAD
+    # -------------------------------------
+
+    with download_col1:
+
+        st.download_button(
+            "Download TXT",
+            data=latest_answer,
+            file_name="tutor_answer.txt",
+            mime="text/plain",
+            use_container_width=True,
+        )
+
+    # -------------------------------------
+    # WORD DOWNLOAD
+    # -------------------------------------
+
+    with download_col2:
+
+        try:
+
+            docx_bytes = create_docx(latest_answer)
+
+            st.download_button(
+                "Download Word",
+                data=docx_bytes,
+                file_name="tutor_answer.docx",
+                mime=(
+                    "application/vnd.openxmlformats-officedocument."
+                    "wordprocessingml.document"
+                ),
+                use_container_width=True,
+            )
+
+        except Exception as error:
+
+            st.error(
+                f"Word export error: {error}"
+            )
+
+    # -------------------------------------
+    # PDF DOWNLOAD
+    # -------------------------------------
+
+    with download_col3:
+
+        try:
+
+            pdf_bytes = create_pdf(latest_answer)
+
+            st.download_button(
+                "Download PDF",
+                data=pdf_bytes,
+                file_name="tutor_answer.pdf",
+                mime="application/pdf",
+                use_container_width=True,
+            )
+
+        except Exception as error:
+
+            st.error(
+                f"PDF export error: {error}"
+            )
+
+    # -------------------------------------
+    # LISTEN TO ANSWER
+    # -------------------------------------
+
+    with listen_col:
+
+        if st.button(
+            "🔊 Listen",
+            use_container_width=True,
+        ):
+
+            try:
+
+                audio_bytes = create_speech(
+                    latest_answer,
+                    language,
+                )
+
+                st.session_state["latest_tutor_audio"] = (
+                    audio_bytes
+                )
+
+            except Exception as error:
+
+                st.error(
+                    f"Could not generate audio: {error}"
+                )
+
+    if st.session_state.get("latest_tutor_audio"):
+
+        st.audio(
+            st.session_state["latest_tutor_audio"],
+            format="audio/mp3",
+        )

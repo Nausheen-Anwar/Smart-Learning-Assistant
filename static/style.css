@@ -1,0 +1,301 @@
+/* =====================================
+   SMART AI TUTOR - UST TRAINING THEME
+   ===================================== */
+
+@import url('https://fonts.googleapis.com/css2?family=Playfair+Display:wght@700&family=Inter:wght@400;500;600;700&display=swap');
+
+
+/* Colour palette */
+
+:root {
+    --cream: #F3F0E7;
+    --dark: #08191e;
+    --navy: #081d34;
+    --blue: #1f63a8;
+    --light-blue: #cfe0f2;
+    --white: #ffffff;
+    --text: #2c3a4d;
+    --border: #dfe4ea;
+    --ust-green: #869e89;
+    --ust-text: #5b7796;
+}
+
+
+/* Full application background */
+
+html,
+body,
+.stApp,
+[data-testid="stAppViewContainer"],
+[data-testid="stMain"],
+[data-testid="stMainBlockContainer"],
+main {
+    background-color: var(--cream) !important;
+    font-family: 'Inter', sans-serif;
+    color: var(--text);
+}
+
+
+/* Main page layout */
+
+[data-testid="stAppViewContainer"] {
+    min-height: 100vh;
+}
+
+[data-testid="stHeader"] {
+    background: transparent !important;
+}
+
+.main .block-container {
+    background: transparent !important;
+    padding-top: 2rem;
+    padding-bottom: 2rem;
+}
+
+
+/* Main headings */
+
+h1,
+h2,
+h3 {
+    font-family: 'Playfair Display', serif !important;
+    font-weight: 700 !important;
+    color: var(--navy) !important;
+}
+
+
+/* Normal text */
+
+p,
+label,
+li {
+    font-family: 'Inter', sans-serif;
+    color: var(--text);
+}
+
+
+/* Sidebar */
+
+section[data-testid="stSidebar"],
+section[data-testid="stSidebar"] > div {
+    background-color: var(--light-blue) !important;
+}
+
+
+/* Sidebar headings */
+
+section[data-testid="stSidebar"] h1,
+section[data-testid="stSidebar"] h2,
+section[data-testid="stSidebar"] h3 {
+    font-family: 'Playfair Display', serif !important;
+    color: var(--navy) !important;
+}
+
+
+/* Buttons */
+
+.stButton > button {
+    background-color: var(--ust-green);
+    color: white;
+    border: 1px solid var(--ust-green);
+    border-radius: 3px;
+    font-family: 'Roboto Condensed', sans-serif;
+    font-weight: 400;
+    letter-spacing: 1px;
+}
+
+
+/* Button hover */
+
+.stButton > button:hover {
+    background-color: var(--ust-text);
+    color: white;
+    border-color: var(--ust-text);
+}
+
+
+/* Chat input */
+
+[data-testid="stChatInput"] {
+    background-color: var(--white) !important;
+    border-radius: 8px;
+}
+
+
+/* File uploader */
+
+[data-testid="stFileUploader"] {
+    background-color: var(--white) !important;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 10px;
+}
+
+
+/* Chat messages */
+
+[data-testid="stChatMessage"] {
+    border-radius: 8px;
+}
+
+
+/* Input fields */
+
+.stTextInput input,
+.stTextArea textarea {
+    background-color: var(--white);
+    border-radius: 6px;
+}
+
+
+/* Dividers */
+
+hr {
+    border-color: var(--border);
+}
+
+
+/* =====================================
+   AI LEARNING ASSISTANT - PORTAL PAGES
+   Existing Smart Tutor theme above is preserved.
+   ===================================== */
+
+.portal-brand {
+    font-family: 'Playfair Display', serif;
+    font-size: clamp(2rem, 4vw, 3rem);
+    font-weight: 700;
+    color: var(--navy);
+    text-align: center;
+    margin-top: 2rem;
+}
+
+
+.portal-subtitle {
+    text-align: center;
+    color: var(--text);
+    font-size: 1rem;
+    margin-bottom: 2rem;
+}
+
+
+.portal-card {
+    background: rgba(255, 255, 255, 0.88);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 1.5rem;
+    min-height: 210px;
+    box-shadow: 0 4px 16px rgba(8, 29, 52, 0.06);
+}
+
+
+.portal-card h3 {
+    margin-top: 0.5rem;
+}
+
+
+.portal-card p {
+    line-height: 1.6;
+}
+
+
+.portal-icon {
+    font-size: 2.5rem;
+}
+
+
+.portal-link {
+    display: inline-block;
+    background: var(--ust-green);
+    color: white !important;
+    padding: 0.7rem 1rem;
+    border-radius: 5px;
+    text-decoration: none !important;
+    margin-top: 0.8rem;
+}
+
+
+.portal-link:hover {
+    background: var(--ust-text);
+}
+
+
+.portal-footer {
+    text-align: center;
+    color: var(--ust-text);
+    margin-top: 3rem;
+}
+
+/* Hide only Streamlit's automatic page navigation */
+[data-testid="stSidebarNav"] {
+    display: none;
+}
+
+
+/* =====================================
+   EVALUATION PAGE
+   ===================================== */
+
+.evaluation-header {
+    background: rgba(255, 255, 255, 0.75);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 24px;
+    margin-bottom: 24px;
+}
+
+.evaluation-header h2 {
+    margin-top: 0;
+    color: var(--navy);
+}
+
+.evaluation-card {
+    background: rgba(255, 255, 255, 0.88);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 24px;
+    margin-bottom: 20px;
+    box-shadow: 0 4px 16px rgba(8, 29, 52, 0.05);
+}
+
+.question-card {
+    background: #ffffff;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 24px;
+    margin: 16px 0;
+}
+
+.question-number {
+    color: var(--ust-text);
+    font-weight: 600;
+    margin-bottom: 12px;
+}
+
+.result-card {
+    background: var(--light-blue);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 20px;
+    text-align: center;
+}
+
+.result-score {
+    color: var(--navy);
+    font-size: 2rem;
+    font-weight: 700;
+}
+
+[data-testid="stRadio"] {
+    background: #ffffff;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 12px 16px;
+}
+
+[data-testid="stSelectbox"] {
+    background: transparent;
+}
+
+[data-testid="stProgressBar"] > div > div {
+    background-color: var(--ust-green);
+}
