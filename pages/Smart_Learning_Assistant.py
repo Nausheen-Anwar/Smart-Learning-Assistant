@@ -820,8 +820,8 @@ if workspace_view == "Document Preview":
             if preview_file.name.lower().endswith(".pdf"):
 
                 st.caption(
-                    "Scanned or image-only PDFs do not contain "
-                    "selectable text. OCR is not used in this feature."
+                    "Do not contain "
+                    "selectable text."
                 )
 
         else:
