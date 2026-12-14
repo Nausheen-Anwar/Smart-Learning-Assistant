@@ -1,4 +1,3 @@
-
 import sys
 from pathlib import Path
 from html import escape
@@ -93,6 +92,38 @@ for key, default in defaults.items():
 
     if key not in st.session_state:
         st.session_state[key] = default
+
+
+# -----------------------------------------
+# WORKSPACE RADIO BUTTONS
+# -----------------------------------------
+
+WORKSPACE_KEYS = ["ws_preview", "ws_tutor", "ws_external"]
+
+
+def choose_workspace(clicked_key):
+    """Untick the other two buttons when one is clicked."""
+
+    for key in WORKSPACE_KEYS:
+
+        if key != clicked_key:
+            st.session_state[key] = None
+
+
+def workspace_button(name, key, description):
+    """One radio button with a bold name and a short description."""
+
+    return st.radio(
+        name,
+        [name],
+        index=None,
+        key=key,
+        format_func=lambda option: f"**{option}**",
+        captions=[description],
+        label_visibility="collapsed",
+        on_change=choose_workspace,
+        args=(key,),
+    )
 
 
 # -----------------------------------------
@@ -248,20 +279,19 @@ with st.sidebar:
 
     selected_ids = get_active_documents()
 
-       # -------------------------------------
+    # -------------------------------------
     # WORKSPACE VIEW SELECTOR
     # -------------------------------------
+
     st.divider()
+
     st.subheader("📖 Choose Your Workspace")
-    # Space between the radio options
+
     st.markdown(
         """
-                <style>
-        .st-key-workspace_view div[role="radiogroup"] {
-            gap: 1.25rem;
-        }
+        <style>
         /* Bold, larger option names; descriptions stay small */
-        .st-key-workspace_view label [data-testid="stMarkdownContainer"] p {
+        [class*="st-key-ws_"] label [data-testid="stMarkdownContainer"] p {
             font-size: 1.1rem !important;
             font-weight: 700 !important;
         }
@@ -269,79 +299,90 @@ with st.sidebar:
         """,
         unsafe_allow_html=True,
     )
-    workspace_view = st.radio(
-        "Select what you want to open",
-        ["Ask Tutor", "Document Preview", "External Resources"],
-        format_func=lambda option: f"**{option}**",  # bold labels
-        captions=[
-            #ai tutor description
-            "Ask questions about your selected training documents. "
-            "Get explanations, Excel formula help and practical "
-            "step-by-step answers based on your uploaded material.",
-            #document preview description
-             "Read and review your uploaded documents. Browse pages, "
-             "slides or worksheets, select text and listen to the content "
-             "without opening a tutor conversation.",
-            #external resources description
-            "Search the internet using Google, Brave, YouTube, Reddit "
-            "or Yahoo to find additional learning materials and "
-            "information beyond your uploaded documents.",
-        ],
-        key="workspace_view",
-        label_visibility="collapsed",  # hides "Select what you want to open"
+
+    # -------------------------------------
+    # 1. DOCUMENT PREVIEW
+    # -------------------------------------
+
+    preview_choice = workspace_button(
+        "Document Preview",
+        "ws_preview",
+        "Read and review your uploaded documents. Browse pages, "
+        "slides or worksheets, select text and listen to the content "
+        "without opening a tutor conversation.",
+    )
+
+    # The dropdown appears only after Document Preview is clicked
+
+    if preview_choice:
+
+        active_library_docs = [
+            document
+            for document in library
+            if document["id"] in selected_ids
+        ]
+
+        if active_library_docs:
+
+            preview_options = {
+                document["name"]: document["id"]
+                for document in active_library_docs
+            }
+
+            preview_names = list(preview_options.keys())
+            preview_ids = list(preview_options.values())
+
+            current_id = st.session_state.preview_document_id
+
+            current_index = (
+                preview_ids.index(current_id)
+                if current_id in preview_ids
+                else 0
+            )
+
+            chosen_preview_name = st.selectbox(
+                "Choose a document to preview",
+                preview_names,
+                index=current_index,
+                key="preview_document_selector",
+            )
+
+            st.session_state.preview_document_id = (
+                preview_options[chosen_preview_name]
+            )
+
+        else:
+
+            st.info(
+                "Select and save an Active Document to preview it."
+            )
+
+    # -------------------------------------
+    # 2. ASK TUTOR
+    # -------------------------------------
+
+    tutor_choice = workspace_button(
+        "Ask Tutor",
+        "ws_tutor",
+        "Ask questions about your selected training documents. "
+        "Get explanations, Excel formula help and practical "
+        "step-by-step answers based on your uploaded material.",
     )
 
     # -------------------------------------
-    # DOCUMENT PREVIEW SELECTOR
+    # 3. EXTERNAL RESOURCES
     # -------------------------------------
 
-    st.subheader("👁️ Document Preview")
+    external_choice = workspace_button(
+        "External Resources",
+        "ws_external",
+        "Search the internet using Google, Brave, YouTube, Reddit "
+        "or Yahoo to find additional learning materials and "
+        "information beyond your uploaded documents.",
+    )
 
-    active_library_docs = [
-        document
-        for document in library
-        if document["id"] in selected_ids
-    ]
+    workspace_view = preview_choice or tutor_choice or external_choice
 
-    if active_library_docs:
-
-        preview_options = {
-            document["name"]: document["id"]
-            for document in active_library_docs
-        }
-
-        current_preview_id = (
-            st.session_state.preview_document_id
-        )
-
-        if current_preview_id not in preview_options.values():
-
-            current_preview_id = active_library_docs[0]["id"]
-
-        preview_names = list(preview_options.keys())
-
-        current_preview_name = next(
-            name
-            for name, document_id in preview_options.items()
-            if document_id == current_preview_id
-        )
-
-        chosen_preview_name = st.selectbox(
-            "Choose a document to preview",
-            preview_names,
-            index=preview_names.index(current_preview_name),
-            key="preview_document_selector",
-        )
-
-        st.session_state.preview_document_id = (
-            preview_options[chosen_preview_name]
-        )
-
-    else:
-
-        st.info(
-            "Select and save an Active Document to preview it."
-        )
     # -------------------------------------
     # ANSWER LANGUAGE
     # -------------------------------------
@@ -449,6 +490,17 @@ if current_signature != st.session_state.active_signature:
 for error in st.session_state.document_errors:
 
     st.warning(error)
+
+
+# -----------------------------------------
+# NOTHING SELECTED YET
+# -----------------------------------------
+
+if workspace_view is None:
+
+    st.info("👈 Choose a workspace from the sidebar to get started.")
+
+    st.stop()
 
 
 # -----------------------------------------
