@@ -58,7 +58,7 @@ if css_file.exists():
     )
 
 show_header("Smart AI Tutor",
- "Your personal training assistant")
+ "Your personal learning assistant")
 
 # -----------------------------------------
 # PAGE HEADING
@@ -132,14 +132,14 @@ def workspace_button(name, key, description):
 
 with st.sidebar:
 
-    st.header("📚 Training Documents")
+    st.header("📚 Learning Documents")
 
     # -------------------------------------
     # UPLOAD DOCUMENTS
     # -------------------------------------
 
     uploaded_files = st.file_uploader(
-        "Upload training documents",
+        "Upload Learning documents",
         type=["pdf", "pptx", "docx", "txt", "xlsx"],
         accept_multiple_files=True,
         key="training_uploads",
@@ -217,7 +217,7 @@ with st.sidebar:
     # ACTIVE DOCUMENTS
     # -------------------------------------
 
-    st.subheader("🎯 Active Documents")
+    st.subheader("🎯 Selected Documents")
 
     st.caption(
         "Tick the documents you want the tutor to use."
@@ -261,7 +261,7 @@ with st.sidebar:
         )
 
         if st.button(
-            "Save Active Selection",
+            "Save Selected Document Selection",
             use_container_width=True,
         ):
 
@@ -307,9 +307,8 @@ with st.sidebar:
     preview_choice = workspace_button(
         "Document Preview",
         "ws_preview",
-        "Read and review your uploaded documents. Browse pages, "
-        "slides or worksheets, select text and listen to the content "
-        "without opening a tutor conversation.",
+        "Read selected document and review your selected documents. Browse pages, "
+        "slides or worksheets, select text and listen to the content ",
     )
 
     # The dropdown appears only after Document Preview is clicked
@@ -354,7 +353,7 @@ with st.sidebar:
         else:
 
             st.info(
-                "Select and save an Active Document to preview it."
+                "Select and save an Saved Document to preview it."
             )
 
     # -------------------------------------
@@ -362,11 +361,11 @@ with st.sidebar:
     # -------------------------------------
 
     tutor_choice = workspace_button(
-        "Ask Tutor",
+        "Ask Question From Above Selected DOcuments",
         "ws_tutor",
-        "Ask questions about your selected training documents. "
-        "Get explanations, Excel formula help and practical "
-        "step-by-step answers based on your uploaded material.",
+        "Consult tutor for questions and answers about"
+        "your selected Learning documents.",
+        
     )
 
     # -------------------------------------
@@ -834,7 +833,7 @@ if workspace_view == "Document Preview":
     else:
 
         st.info(
-            "Please select and save at least one Active Document "
+            "Please select and save at least one Selected Document "
             "to preview it."
         )
 
@@ -851,7 +850,7 @@ if not selected_ids:
 
     st.info(
         "Select at least one document using the checkboxes "
-        "in the sidebar, then click Save Active Selection."
+        "in the sidebar, then click Save Selected Selection."
     )
 
 elif not st.session_state.document_context.strip():
@@ -863,7 +862,7 @@ elif not st.session_state.document_context.strip():
 else:
 
     st.success(
-        f"Your tutor is ready! Using {len(selected_ids)} active document(s)."
+        f"Your tutor is ready! Using {len(selected_ids)} selected document(s)."
     )
 
     # -------------------------------------
@@ -881,7 +880,7 @@ else:
     # -------------------------------------
 
     question = st.chat_input(
-        "Ask something about your training material..."
+        "Ask something about your learning material..."
     )
 
     if question:
