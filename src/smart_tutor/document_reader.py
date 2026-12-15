@@ -20,10 +20,8 @@ def read_pdf(file):
 
         page_text = page.extract_text() or ""
 
-        text += (
-            f"\n[Page {page_number}]\n"
-            f"{page_text}\n"
-        )
+        text += f"\n[Page {page_number}]\n"
+        text += page_text
 
     return text
 
@@ -36,30 +34,18 @@ def read_ppt(file):
 
     presentation = Presentation(BytesIO(file.getvalue()))
 
-    text = f"\n[Presentation: {file.name}]\n"
+    text = f"\n[Document: {file.name}]\n"
 
     for slide_number, slide in enumerate(
-        presentation.slides, start=1
+        presentation.slides,
+        start=1
     ):
 
-        slide_title = ""
-
-        if slide.shapes.title:
-            slide_title = slide.shapes.title.text.strip()
-
-        text += f"\n[Slide {slide_number}]"
-
-        if slide_title:
-            text += f" [Title: {slide_title}]"
-
-        text += "\n"
+        text += f"\n[Slide {slide_number}]\n"
 
         for shape in slide.shapes:
 
             if hasattr(shape, "text") and shape.text.strip():
-
-                if shape == slide.shapes.title:
-                    continue
 
                 text += shape.text + "\n"
 
@@ -76,32 +62,27 @@ def read_docx(file):
 
     text = f"\n[Document: {file.name}]\n"
 
-    for index, paragraph in enumerate(
-        document.paragraphs, start=1
-    ):
+    for paragraph in document.paragraphs:
 
         if paragraph.text.strip():
 
-            text += (
-                f"\n[Paragraph {index}]\n"
-                f"{paragraph.text}\n"
-            )
+            text += paragraph.text + "\n"
 
     for table_number, table in enumerate(
-        document.tables, start=1
+        document.tables,
+        start=1
     ):
 
         text += f"\n[Table {table_number}]\n"
 
-        for row_number, row in enumerate(
-            table.rows, start=1
-        ):
+        for row in table.rows:
 
-            text += (
-                f"[Row {row_number}] "
-                + " | ".join(cell.text for cell in row.cells)
-                + "\n"
-            )
+            row_values = [
+                cell.text.strip()
+                for cell in row.cells
+            ]
+
+            text += " | ".join(row_values) + "\n"
 
     return text
 
@@ -120,10 +101,11 @@ def read_txt(file):
     text = f"\n[Document: {file.name}]\n"
 
     for line_number, line in enumerate(
-        content.splitlines(), start=1
+        content.splitlines(),
+        start=1
     ):
 
-        text += f"[Line {line_number}] {line}\n"
+        text += f"\n[Line {line_number}] {line}"
 
     return text
 
@@ -136,37 +118,55 @@ def read_excel(file):
 
     workbook = load_workbook(
         BytesIO(file.getvalue()),
-        read_only=True,
         data_only=True
     )
 
-    text = f"\n[Workbook: {file.name}]\n"
+    text = f"\n[Document: {file.name}]\n"
 
-    for sheet in workbook.worksheets:
+    try:
 
-        text += f"\n[Sheet: {sheet.title}]\n"
+        for worksheet in workbook.worksheets:
 
-        for row_number, row in enumerate(
-            sheet.iter_rows(values_only=True),
-            start=1
-        ):
+            text += f"\n[Worksheet: {worksheet.title}]\n"
 
-            values = [
-                str(value) if value is not None else ""
-                for value in row
-            ]
+            for row in worksheet.iter_rows(values_only=True):
 
-            if any(values):
+                row_values = [
+                    str(value)
+                    for value in row
+                    if value is not None
+                ]
 
-                text += (
-                    f"[Row {row_number}] "
-                    + " | ".join(values)
-                    + "\n"
-                )
+                if row_values:
 
-    workbook.close()
+                    text += " | ".join(row_values) + "\n"
+
+    finally:
+
+        workbook.close()
 
     return text
+
+
+# -----------------------------------------
+# VIDEO TRANSCRIPT READER
+# -----------------------------------------
+
+def read_video(file):
+
+    transcript = getattr(file, "transcript", None)
+
+    if not transcript or not transcript.strip():
+
+        raise ValueError(
+            f"No transcript is available for video: {file.name}"
+        )
+
+    return (
+        f"\n[Video: {file.name}]\n"
+        "[Video Transcript]\n"
+        f"{transcript}\n"
+    )
 
 
 # -----------------------------------------
@@ -175,48 +175,42 @@ def read_excel(file):
 
 def get_preview_sections(file):
 
-    """
-    Extract selectable text sections for preview.
-
-    PDF       -> Pages
-    PPTX      -> Slides
-    DOCX      -> Paragraphs and tables
-    TXT       -> Lines
-    XLSX      -> Worksheets
-    """
-
-    extension = "." + file.name.rsplit(".", 1)[-1].lower()
+    extension = file.name.lower().split(".")[-1]
 
     sections = []
 
-    # PDF preview
-    if extension == ".pdf":
+    # PDF
+    if extension == "pdf":
 
         pdf = PdfReader(BytesIO(file.getvalue()))
 
         for page_number, page in enumerate(
-            pdf.pages, start=1
+            pdf.pages,
+            start=1
         ):
 
             page_text = page.extract_text() or ""
 
-            sections.append(
-                (f"Page {page_number}", page_text)
-            )
+            if page_text.strip():
 
-    # PowerPoint preview
-    elif extension == ".pptx":
+                sections.append(
+                    (
+                        f"Page {page_number}",
+                        page_text
+                    )
+                )
 
-        presentation = Presentation(BytesIO(file.getvalue()))
+    # POWERPOINT
+    elif extension == "pptx":
+
+        presentation = Presentation(
+            BytesIO(file.getvalue())
+        )
 
         for slide_number, slide in enumerate(
-            presentation.slides, start=1
+            presentation.slides,
+            start=1
         ):
-
-            slide_title = ""
-
-            if slide.shapes.title:
-                slide_title = slide.shapes.title.text.strip()
 
             slide_text = []
 
@@ -224,27 +218,27 @@ def get_preview_sections(file):
 
                 if hasattr(shape, "text") and shape.text.strip():
 
-                    if shape == slide.shapes.title:
-                        continue
+                    slide_text.append(shape.text)
 
-                    slide_text.append(shape.text.strip())
+            content = "\n".join(slide_text)
 
-            heading = f"Slide {slide_number}"
+            if content.strip():
 
-            if slide_title:
-                heading += f" - {slide_title}"
+                sections.append(
+                    (
+                        f"Slide {slide_number}",
+                        content
+                    )
+                )
 
-            sections.append(
-                (heading, "\n\n".join(slide_text))
-            )
-
-    # Word preview
-    elif extension == ".docx":
+    # WORD
+    elif extension == "docx":
 
         document = Document(BytesIO(file.getvalue()))
 
         for paragraph_number, paragraph in enumerate(
-            document.paragraphs, start=1
+            document.paragraphs,
+            start=1
         ):
 
             if paragraph.text.strip():
@@ -257,31 +251,36 @@ def get_preview_sections(file):
                 )
 
         for table_number, table in enumerate(
-            document.tables, start=1
+            document.tables,
+            start=1
         ):
 
             table_text = []
 
-            for row_number, row in enumerate(
-                table.rows, start=1
-            ):
+            for row in table.rows:
+
+                row_values = [
+                    cell.text.strip()
+                    for cell in row.cells
+                ]
 
                 table_text.append(
-                    f"Row {row_number}: "
-                    + " | ".join(
-                        cell.text for cell in row.cells
+                    " | ".join(row_values)
+                )
+
+            content = "\n".join(table_text)
+
+            if content.strip():
+
+                sections.append(
+                    (
+                        f"Table {table_number}",
+                        content
                     )
                 )
 
-            sections.append(
-                (
-                    f"Table {table_number}",
-                    "\n".join(table_text)
-                )
-            )
-
-    # Text file preview
-    elif extension == ".txt":
+    # TEXT
+    elif extension == "txt":
 
         content = file.getvalue().decode(
             "utf-8",
@@ -289,67 +288,93 @@ def get_preview_sections(file):
         )
 
         for line_number, line in enumerate(
-            content.splitlines(), start=1
+            content.splitlines(),
+            start=1
         ):
 
-            sections.append(
-                (f"Line {line_number}", line)
-            )
+            if line.strip():
 
-    # Excel preview
-    elif extension == ".xlsx":
+                sections.append(
+                    (
+                        f"Line {line_number}",
+                        line
+                    )
+                )
+
+    # EXCEL
+    elif extension == "xlsx":
 
         workbook = load_workbook(
             BytesIO(file.getvalue()),
-            read_only=True,
             data_only=True
         )
 
-        for sheet in workbook.worksheets:
+        try:
 
-            sheet_rows = []
+            for worksheet in workbook.worksheets:
 
-            for row_number, row in enumerate(
-                sheet.iter_rows(values_only=True),
-                start=1
-            ):
+                rows = []
 
-                values = [
-                    str(value) if value is not None else ""
-                    for value in row
-                ]
+                for row in worksheet.iter_rows(
+                    values_only=True
+                ):
 
-                if any(values):
+                    row_values = [
+                        str(value)
+                        for value in row
+                        if value is not None
+                    ]
 
-                    sheet_rows.append(
-                        f"Row {row_number}: "
-                        + " | ".join(values)
+                    if row_values:
+
+                        rows.append(
+                            " | ".join(row_values)
+                        )
+
+                content = "\n".join(rows)
+
+                if content.strip():
+
+                    sections.append(
+                        (
+                            f"Worksheet: {worksheet.title}",
+                            content
+                        )
                     )
+
+        finally:
+
+            workbook.close()
+
+    # VIDEO
+    elif extension in ("mp4", "mov"):
+
+        transcript = getattr(file, "transcript", None)
+
+        if transcript and transcript.strip():
 
             sections.append(
                 (
-                    f"Worksheet: {sheet.title}",
-                    "\n".join(sheet_rows)
+                    "Video Transcript",
+                    transcript
                 )
             )
-
-        workbook.close()
 
     else:
 
         raise ValueError(
-            f"Preview is not supported for {file.name}"
+            f"Unsupported file format: .{extension}"
         )
 
     return [
         (title, content)
         for title, content in sections
-        if content.strip()
+        if content and content.strip()
     ]
 
 
 # -----------------------------------------
-# EXTRACT ALL ACTIVE DOCUMENTS
+# EXTRACT SELECTED DOCUMENTS
 # -----------------------------------------
 
 def extract_documents(files):
@@ -359,7 +384,9 @@ def extract_documents(files):
         ".pptx": read_ppt,
         ".docx": read_docx,
         ".txt": read_txt,
-        ".xlsx": read_excel
+        ".xlsx": read_excel,
+        ".mp4": read_video,
+        ".mov": read_video,
     }
 
     combined_text = ""
@@ -367,39 +394,26 @@ def extract_documents(files):
 
     for file in files:
 
-        extension = "." + file.name.rsplit(".", 1)[-1].lower()
+        extension = "." + file.name.lower().split(".")[-1]
 
         reader = supported_formats.get(extension)
 
         if reader is None:
 
             errors.append(
-                f"Unsupported file: {file.name}"
+                f"Unsupported document format: {file.name}"
             )
 
             continue
 
         try:
 
-            file_text = reader(file)
-
-            if not file_text.strip():
-
-                errors.append(
-                    f"No readable text found in: {file.name}"
-                )
-
-                continue
-
-            combined_text += (
-                f"\n\n===== DOCUMENT: {file.name} =====\n"
-                f"{file_text}"
-            )
+            combined_text += reader(file)
 
         except Exception as error:
 
             errors.append(
-                f"{file.name}: {error}"
+                f"Could not read {file.name}: {error}"
             )
 
     return combined_text, errors
