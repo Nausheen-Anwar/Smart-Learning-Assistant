@@ -1,6 +1,6 @@
-
 import sqlite3
 import uuid
+
 from pathlib import Path
 from datetime import datetime
 
@@ -12,7 +12,11 @@ from datetime import datetime
 ROOT = Path(__file__).resolve().parents[2]
 
 DATA_DIR = ROOT / "data"
-DATA_DIR.mkdir(parents=True, exist_ok=True)
+
+DATA_DIR.mkdir(
+    parents=True,
+    exist_ok=True
+)
 
 DATABASE_FILE = DATA_DIR / "smart_tutor.db"
 
@@ -23,24 +27,32 @@ DATABASE_FILE = DATA_DIR / "smart_tutor.db"
 
 def get_connection():
 
-    connection = sqlite3.connect(DATABASE_FILE)
+    connection = sqlite3.connect(
+        DATABASE_FILE
+    )
 
     connection.row_factory = sqlite3.Row
 
-    connection.execute("PRAGMA foreign_keys = ON")
+    connection.execute(
+        "PRAGMA foreign_keys = ON"
+    )
 
     return connection
 
 
 # -----------------------------------------
-# CREATE DATABASE TABLES
+# DATABASE INITIALIZATION
 # -----------------------------------------
 
 def initialize_database():
 
-    with get_connection() as connection:
+    connection = get_connection()
 
-        connection.execute("""
+    try:
+
+        cursor = connection.cursor()
+
+        cursor.execute("""
             CREATE TABLE IF NOT EXISTS documents (
 
                 id TEXT PRIMARY KEY,
@@ -56,21 +68,42 @@ def initialize_database():
             )
         """)
 
-        connection.execute("""
+        cursor.execute("""
             CREATE TABLE IF NOT EXISTS selected_documents (
 
                 document_id TEXT PRIMARY KEY,
 
-                FOREIGN KEY (document_id)
+                FOREIGN KEY(document_id)
                 REFERENCES documents(id)
                 ON DELETE CASCADE
 
             )
         """)
 
+        # Add transcript column to an existing database.
+        # Existing records are not deleted.
 
-# Create tables automatically when imported
-initialize_database()
+        cursor.execute(
+            "PRAGMA table_info(documents)"
+        )
+
+        existing_columns = [
+            row["name"]
+            for row in cursor.fetchall()
+        ]
+
+        if "transcript" not in existing_columns:
+
+            cursor.execute("""
+                ALTER TABLE documents
+                ADD COLUMN transcript TEXT
+            """)
+
+        connection.commit()
+
+    finally:
+
+        connection.close()
 
 
 # -----------------------------------------
@@ -79,10 +112,18 @@ initialize_database()
 
 class StoredDocument:
 
-    def __init__(self, name, content):
+    def __init__(
+        self,
+        name,
+        content,
+        transcript=None
+    ):
 
         self.name = name
-        self._content = bytes(content)
+
+        self._content = content
+
+        self.transcript = transcript
 
     def getvalue(self):
 
@@ -94,41 +135,38 @@ class StoredDocument:
 
     def seek(self, position):
 
-        return 0
+        return None
 
 
 # -----------------------------------------
-# SAVE UPLOADED DOCUMENTS
+# SAVE NORMAL DOCUMENTS
 # -----------------------------------------
 
 def save_uploaded_files(uploaded_files):
 
+    connection = get_connection()
+
     saved_count = 0
 
-    with get_connection() as connection:
+    try:
+
+        cursor = connection.cursor()
 
         for uploaded_file in uploaded_files:
 
-            if uploaded_file is None:
-                continue
+            file_id = str(uuid.uuid4())
 
             file_name = uploaded_file.name
 
-            file_content = uploaded_file.getvalue()
-
-            if not file_content:
-                continue
-
-            document_id = str(uuid.uuid4())
-
             extension = Path(file_name).suffix.lower()
+
+            content = uploaded_file.getvalue()
 
             uploaded_at = datetime.now().isoformat(
                 timespec="seconds"
             )
 
-            connection.execute(
-                """
+            cursor.execute("""
                 INSERT INTO documents (
                     id,
                     name,
@@ -137,31 +175,91 @@ def save_uploaded_files(uploaded_files):
                     uploaded_at
                 )
                 VALUES (?, ?, ?, ?, ?)
-                """,
-                (
-                    document_id,
-                    file_name,
-                    extension,
-                    sqlite3.Binary(file_content),
-                    uploaded_at
-                )
-            )
+            """, (
+                file_id,
+                file_name,
+                extension,
+                content,
+                uploaded_at
+            ))
 
             saved_count += 1
+
+        connection.commit()
+
+    finally:
+
+        connection.close()
 
     return saved_count
 
 
 # -----------------------------------------
-# GET ALL SAVED DOCUMENTS
+# SAVE VIDEO AND TRANSCRIPT
+# -----------------------------------------
+
+def save_uploaded_video(
+    uploaded_video,
+    transcript
+):
+
+    connection = get_connection()
+
+    try:
+
+        file_id = str(uuid.uuid4())
+
+        file_name = uploaded_video.name
+
+        extension = Path(file_name).suffix.lower()
+
+        content = uploaded_video.getvalue()
+
+        uploaded_at = datetime.now().isoformat(
+            timespec="seconds"
+        )
+
+        connection.execute("""
+            INSERT INTO documents (
+                id,
+                name,
+                extension,
+                content,
+                uploaded_at,
+                transcript
+            )
+            VALUES (?, ?, ?, ?, ?, ?)
+        """, (
+            file_id,
+            file_name,
+            extension,
+            content,
+            uploaded_at,
+            transcript
+        ))
+
+        connection.commit()
+
+        return file_id
+
+    finally:
+
+        connection.close()
+
+
+# -----------------------------------------
+# GET SAVED DOCUMENTS
 # -----------------------------------------
 
 def get_library_documents():
 
-    with get_connection() as connection:
+    connection = get_connection()
 
-        rows = connection.execute(
-            """
+    try:
+
+        cursor = connection.cursor()
+
+        cursor.execute("""
             SELECT
                 id,
                 name,
@@ -169,106 +267,130 @@ def get_library_documents():
                 uploaded_at
             FROM documents
             ORDER BY uploaded_at DESC
-            """
-        ).fetchall()
+        """)
 
-    return [
-        dict(row)
-        for row in rows
-    ]
+        return [
+            dict(row)
+            for row in cursor.fetchall()
+        ]
+
+    finally:
+
+        connection.close()
 
 
 # -----------------------------------------
-# GET SELECTED DOCUMENT IDS
+# GET ACTIVE DOCUMENT IDS
 # -----------------------------------------
 
 def get_active_documents():
 
-    with get_connection() as connection:
+    connection = get_connection()
 
-        rows = connection.execute(
-            """
+    try:
+
+        cursor = connection.cursor()
+
+        cursor.execute("""
             SELECT document_id
             FROM selected_documents
-            """
-        ).fetchall()
+        """)
 
-    return [
-        row["document_id"]
-        for row in rows
-    ]
+        return [
+            row["document_id"]
+            for row in cursor.fetchall()
+        ]
+
+    finally:
+
+        connection.close()
 
 
 # -----------------------------------------
-# SAVE SELECTED DOCUMENTS
+# SAVE ACTIVE DOCUMENT SELECTION
 # -----------------------------------------
 
 def save_active_documents(selected_ids):
 
-    with get_connection() as connection:
+    connection = get_connection()
 
-        connection.execute(
-            "DELETE FROM selected_documents"
-        )
+    try:
+
+        cursor = connection.cursor()
+
+        cursor.execute("""
+            DELETE FROM selected_documents
+        """)
 
         for document_id in selected_ids:
 
-            connection.execute(
-                """
+            cursor.execute("""
                 INSERT OR IGNORE INTO selected_documents (
                     document_id
                 )
                 SELECT id
                 FROM documents
                 WHERE id = ?
-                """,
-                (document_id,)
-            )
+            """, (document_id,))
+
+        connection.commit()
+
+    finally:
+
+        connection.close()
 
 
 # -----------------------------------------
-# LOAD SELECTED DOCUMENT FILES
+# LOAD SELECTED DOCUMENTS
 # -----------------------------------------
 
 def load_selected_documents(selected_ids):
 
     if not selected_ids:
+
         return []
 
-    placeholders = ",".join(
-        "?" for _ in selected_ids
-    )
+    connection = get_connection()
 
-    query = f"""
-        SELECT
-            id,
-            name,
-            content
-        FROM documents
-        WHERE id IN ({placeholders})
-    """
+    try:
 
-    with get_connection() as connection:
-
-        rows = connection.execute(
-            query,
-            tuple(selected_ids)
-        ).fetchall()
-
-    documents_by_id = {
-        row["id"]: StoredDocument(
-            row["name"],
-            row["content"]
+        placeholders = ",".join(
+            ["?"] * len(selected_ids)
         )
-        for row in rows
-    }
 
-    # Preserve the order of selected IDs
-    return [
-        documents_by_id[document_id]
-        for document_id in selected_ids
-        if document_id in documents_by_id
-    ]
+        cursor = connection.cursor()
+
+        cursor.execute(f"""
+            SELECT
+                id,
+                name,
+                content,
+                transcript
+            FROM documents
+            WHERE id IN ({placeholders})
+        """, selected_ids)
+
+        rows = cursor.fetchall()
+
+        document_mapping = {}
+
+        for row in rows:
+
+            document_mapping[row["id"]] = StoredDocument(
+                name=row["name"],
+                content=row["content"],
+                transcript=row["transcript"]
+            )
+
+        return [
+            document_mapping[document_id]
+            for document_id in selected_ids
+            if document_id in document_mapping
+        ]
+
+    finally:
+
+        connection.close()
 
 
 # -----------------------------------------
@@ -277,20 +399,31 @@ def load_selected_documents(selected_ids):
 
 def delete_document(document_id):
 
-    with get_connection() as connection:
+    connection = get_connection()
 
-        connection.execute(
-            """
+    try:
+
+        cursor = connection.cursor()
+
+        cursor.execute("""
             DELETE FROM selected_documents
             WHERE document_id = ?
-            """,
-            (document_id,)
-        )
+        """, (document_id,))
 
-        connection.execute(
-            """
+        cursor.execute("""
             DELETE FROM documents
             WHERE id = ?
-            """,
-            (document_id,)
-        )
+        """, (document_id,))
+
+        connection.commit()
+
+    finally:
+
+        connection.close()
+
+
+# -----------------------------------------
+# INITIALIZE DATABASE WHEN IMPORTED
+# -----------------------------------------
+
+initialize_database()
