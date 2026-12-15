@@ -32,6 +32,14 @@ from smart_tutor.crew import SmartTutor
 from services.export_service import create_docx, create_pdf
 from services.speech_service import create_speech
 
+from smart_tutor.document_manager import (
+    save_uploaded_video,
+)
+
+from smart_tutor.video_processor import (
+    generate_video_transcript,
+)
+
 
 # -----------------------------------------
 # PAGE CONFIGURATION
@@ -164,6 +172,74 @@ with st.sidebar:
         else:
 
             st.warning("Please upload documents first.")
+
+        # -------------------------------------
+    # UPLOAD VIDEO
+    # -------------------------------------
+
+    st.divider()
+
+    st.subheader("🎥 Upload Learning Video")
+
+    uploaded_video = st.file_uploader(
+        "Upload MP4 or MOV video",
+        type=["mp4", "mov"],
+        accept_multiple_files=False,
+        key="learning_video_upload",
+        help="Maximum video size: 100 MB. Maximum duration: 30 minutes."
+    )
+
+    if st.button(
+        "Generate Transcript and Save Video",
+        use_container_width=True,
+        key="save_learning_video"
+    ):
+
+        if uploaded_video is None:
+
+            st.warning(
+                "Please upload a video first."
+            )
+
+        else:
+
+            if uploaded_video.size > 100 * 1024 * 1024:
+
+                st.error(
+                    "Video size must not exceed 100 MB."
+                )
+
+            else:
+
+                try:
+
+                    with st.spinner(
+                        "Checking video and generating transcript using Gemini..."
+                    ):
+
+                        transcript = generate_video_transcript(
+                            uploaded_video
+                        )
+
+                        save_uploaded_video(
+                            uploaded_video,
+                            transcript
+                        )
+
+                    st.success(
+                        "Video and transcript saved successfully!"
+                    )
+
+                    st.session_state.active_selection_initialized = False
+                    st.session_state.active_signature = "__reload__"
+
+                    st.rerun()
+
+                except Exception as error:
+
+                    st.error(
+                        f"Could not process video: {error}"
+                    )
 
     st.divider()
 
@@ -599,7 +675,7 @@ if workspace_view == "Document Preview":
                     ]
 
                     selected_section_index = st.selectbox(
-                        "Choose a page, slide, paragraph, line or worksheet",
+                        "Choose a page, slide, paragraph, line, worksheet or video transcript",
                         range(len(section_titles)),
                         format_func=lambda index: section_titles[index],
                         key=(
