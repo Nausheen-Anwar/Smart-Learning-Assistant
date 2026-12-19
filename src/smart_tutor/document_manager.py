@@ -682,6 +682,8 @@ def clear_session_documents(session_id):
 
         connection.close()
 
+print("DOCUMENT MANAGER LOADED")
+print("CLEAR SESSION FUNCTION:", "clear_session_documents" in globals())
 
 # -----------------------------------------
 # INITIALIZE DATABASE
