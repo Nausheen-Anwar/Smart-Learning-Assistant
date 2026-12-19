@@ -1,3 +1,4 @@
+
 import os
 import time
 import tempfile
@@ -14,7 +15,6 @@ from google import genai
 # -----------------------------------------
 
 MAX_VIDEO_SIZE = 100 * 1024 * 1024  # 100 MB
-
 MAX_VIDEO_DURATION = 30 * 60  # 30 minutes
 
 ALLOWED_EXTENSIONS = {
@@ -35,19 +35,15 @@ def get_api_key():
     )
 
     try:
-
         api_key = (
             api_key
             or st.secrets.get("GEMINI_API_KEY")
             or st.secrets.get("GOOGLE_API_KEY")
         )
-
     except Exception:
-
         pass
 
     if not api_key:
-
         raise ValueError(
             "Gemini API key is missing. "
             "Add GEMINI_API_KEY to your .env file "
@@ -66,14 +62,11 @@ def get_model_name():
     model = os.getenv("GEMINI_VIDEO_MODEL")
 
     try:
-
         model = (
             model
             or st.secrets.get("GEMINI_VIDEO_MODEL")
         )
-
     except Exception:
-
         pass
 
     return model or "gemini-3.5-flash-lite"
@@ -86,11 +79,9 @@ def get_model_name():
 def validate_video(uploaded_video):
 
     file_name = uploaded_video.name
-
     extension = Path(file_name).suffix.lower()
 
     if extension not in ALLOWED_EXTENSIONS:
-
         raise ValueError(
             "Only MP4 and MOV videos are supported."
         )
@@ -98,13 +89,11 @@ def validate_video(uploaded_video):
     video_bytes = uploaded_video.getvalue()
 
     if not video_bytes:
-
         raise ValueError(
             "The uploaded video is empty."
         )
 
     if len(video_bytes) > MAX_VIDEO_SIZE:
-
         raise ValueError(
             "Video size must not exceed 100 MB."
         )
@@ -119,7 +108,6 @@ def validate_video(uploaded_video):
         ) as temporary_file:
 
             temporary_file.write(video_bytes)
-
             temporary_path = temporary_file.name
 
         result = subprocess.run(
@@ -136,13 +124,12 @@ def validate_video(uploaded_video):
             capture_output=True,
             text=True,
             check=True,
-            timeout=30
+            timeout=30,
         )
 
         duration_text = result.stdout.strip()
 
         if not duration_text:
-
             raise ValueError(
                 "Could not determine the video duration."
             )
@@ -150,13 +137,11 @@ def validate_video(uploaded_video):
         duration = float(duration_text)
 
         if duration <= 0:
-
             raise ValueError(
                 "The video duration is invalid."
             )
 
         if duration > MAX_VIDEO_DURATION:
-
             raise ValueError(
                 "Video duration must not exceed 30 minutes."
             )
@@ -178,7 +163,11 @@ def validate_video(uploaded_video):
 
     except subprocess.CalledProcessError as error:
 
-        details = error.stderr.strip() if error.stderr else ""
+        details = (
+            error.stderr.strip()
+            if error.stderr
+            else ""
+        )
 
         raise ValueError(
             f"Could not read this video file. {details}"
@@ -186,8 +175,10 @@ def validate_video(uploaded_video):
 
     finally:
 
-        if temporary_path and os.path.exists(temporary_path):
-
+        if (
+            temporary_path
+            and os.path.exists(temporary_path)
+        ):
             os.remove(temporary_path)
 
 
@@ -197,12 +188,10 @@ def validate_video(uploaded_video):
 
 def generate_video_transcript(uploaded_video):
 
-    # Validate file size, extension and duration first.
-
+    # Validate size, extension and duration.
     validate_video(uploaded_video)
 
     api_key = get_api_key()
-
     model_name = get_model_name()
 
     client = genai.Client(
@@ -214,32 +203,27 @@ def generate_video_transcript(uploaded_video):
     ).suffix.lower()
 
     temporary_path = None
-
     remote_file = None
 
     try:
 
         video_bytes = uploaded_video.getvalue()
 
-        # Gemini Files API needs a file path.
-
+        # Gemini Files API requires a local file path.
         with tempfile.NamedTemporaryFile(
             suffix=extension,
             delete=False
         ) as temporary_file:
 
             temporary_file.write(video_bytes)
-
             temporary_path = temporary_file.name
 
         # Upload video to Gemini.
-
         remote_file = client.files.upload(
             file=temporary_path
         )
 
-        # Wait until Gemini has processed the video.
-
+        # Wait for Gemini to process the video.
         for attempt in range(60):
 
             remote_file = client.files.get(
@@ -259,11 +243,9 @@ def generate_video_transcript(uploaded_video):
             )
 
             if state_name == "ACTIVE":
-
                 break
 
             if state_name == "FAILED":
-
                 raise RuntimeError(
                     "Gemini could not process this video."
                 )
@@ -277,12 +259,15 @@ def generate_video_transcript(uploaded_video):
                 "Please try again."
             )
 
-        # Ask Gemini for a faithful transcript.
+        # -----------------------------------------
+        # ORIGINAL TIMESTAMPED TRANSCRIPTION PROMPT
+        # -----------------------------------------
 
         prompt = """
 You are a professional transcription assistant.
 
-Create a faithful transcript of the spoken audio in this video.
+Create a faithful, timestamped transcript of the spoken audio
+in this video.
 
 Instructions:
 
@@ -292,23 +277,41 @@ Instructions:
 4. Do not summarize the video.
 5. Do not invent words or information.
 6. Include meaningful speaker changes when identifiable.
-7. Add timestamps at appropriate intervals when possible.
-8. If a portion is unclear, mark it as [unclear].
-9. Do not describe visual scenes unless they are necessary
+7. If a portion is unclear, mark it as [unclear].
+8. Do not describe visual scenes unless they are necessary
    to understand spoken words.
-10. Return only the transcript.
+9. Add a timestamp at the beginning of each spoken segment.
+10. Use the format [HH:MM:SS], based on the video's timeline.
+11. Place timestamps at the beginning of the relevant speech
+    segment, not at arbitrary intervals.
+12. Keep the transcript in chronological order.
+13. Do not invent or guess timestamps when the timing cannot
+    be determined reliably.
+14. Return only the timestamped transcript.
+
+Example format:
+
+[00:00:05] Welcome to this lesson.
+
+[00:00:14] Today we will learn about Python variables.
+
+[00:00:32] A variable is used to store a value.
 
 If the video contains no understandable speech, clearly state:
 
 No understandable spoken audio was detected.
 """
 
+        # -----------------------------------------
+        # GENERATE TRANSCRIPT
+        # -----------------------------------------
+
         response = client.models.generate_content(
             model=model_name,
             contents=[
                 remote_file,
-                prompt
-            ]
+                prompt,
+            ],
         )
 
         transcript = (
@@ -335,14 +338,15 @@ No understandable spoken audio was detected.
 
     finally:
 
-        # Delete temporary local video.
-
-        if temporary_path and os.path.exists(temporary_path):
+        # Delete the temporary local video.
+        if (
+            temporary_path
+            and os.path.exists(temporary_path)
+        ):
 
             os.remove(temporary_path)
 
         # Try to remove the temporary Gemini upload.
-
         if remote_file is not None:
 
             try:
