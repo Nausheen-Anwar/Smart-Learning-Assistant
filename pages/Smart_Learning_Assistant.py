@@ -1,7 +1,10 @@
 import sys
+import uuid
+
 from pathlib import Path
 from html import escape
 from urllib.parse import quote_plus
+
 from services.branding import show_header
 
 import streamlit as st
@@ -24,17 +27,31 @@ from smart_tutor.document_manager import (
     get_active_documents,
     save_active_documents,
     load_selected_documents,
-    delete_document,
+    clear_session_documents,
+    save_uploaded_video,
 )
 
 from smart_tutor.crew import SmartTutor
 
-from services.export_service import create_docx, create_pdf
-from services.speech_service import create_speech
 
-from smart_tutor.document_manager import (
-    save_uploaded_video,
+# -----------------------------------------
+# CACHED TUTOR CREW
+# -----------------------------------------
+
+@st.cache_resource
+def get_cached_tutor_crew():
+
+    tutor = SmartTutor()
+
+    return tutor.crew()
+
+
+from services.export_service import (
+    create_docx,
+    create_pdf,
 )
+
+from services.speech_service import create_speech
 
 from smart_tutor.video_processor import (
     generate_video_transcript,
@@ -65,8 +82,12 @@ if css_file.exists():
         unsafe_allow_html=True,
     )
 
-show_header("Smart AI Tutor",
- "Your personal learning assistant")
+
+show_header(
+    "Smart AI Tutor",
+    "Your personal learning assistant"
+)
+
 
 # -----------------------------------------
 # PAGE HEADING
@@ -76,9 +97,10 @@ empty_col, top_right = st.columns([5, 1])
 
 with top_right:
 
-    if st.button("← Back to Home", use_container_width=True):
-
-        st.switch_page("app.py")
+    back_to_home = st.button(
+        "← Back to Home",
+        use_container_width=True,
+    )
 
 
 # -----------------------------------------
@@ -94,32 +116,129 @@ defaults = {
     "preview_document_id": None,
     "last_question": "",
     "latest_tutor_audio": None,
+    "selection_save_message": "",
+    "_preview_sections_cache": {},
 }
 
 for key, default in defaults.items():
 
     if key not in st.session_state:
+
         st.session_state[key] = default
+
+
+if "temporary_session_id" not in st.session_state:
+
+    st.session_state.temporary_session_id = str(uuid.uuid4())
+
+
+if "document_upload_widget_version" not in st.session_state:
+
+    st.session_state.document_upload_widget_version = 0
+
+
+if "video_upload_widget_version" not in st.session_state:
+
+    st.session_state.video_upload_widget_version = 0
+
+
+session_id = st.session_state.temporary_session_id
+
+
+# -----------------------------------------
+# PREVIEW CACHE
+# -----------------------------------------
+
+def get_cached_preview_sections(document_id, preview_file):
+
+    cache = st.session_state.setdefault(
+        "_preview_sections_cache",
+        {}
+    )
+
+    cache_key = str(document_id)
+
+    if cache_key not in cache:
+
+        sections = get_preview_sections(preview_file)
+
+        cache[cache_key] = sections
+
+        while len(cache) > 3:
+
+            oldest_key = next(iter(cache))
+
+            del cache[oldest_key]
+
+    return cache[cache_key]
+
+
+# -----------------------------------------
+# BACK TO HOME RESET
+# -----------------------------------------
+
+if back_to_home:
+
+    clear_session_documents(session_id)
+
+    reset_keys = [
+        "messages",
+        "document_context",
+        "active_signature",
+        "document_errors",
+        "active_selection_initialized",
+        "preview_document_id",
+        "last_question",
+        "latest_tutor_audio",
+        "answer_language",
+        "virtual_hindi_keyboard_choice",
+        "external_workspace_query",
+        "external_workspace_engine",
+        "ws_preview",
+        "ws_tutor",
+        "ws_external",
+        "_preview_sections_cache",
+    ]
+
+    for key in reset_keys:
+
+        st.session_state.pop(key, None)
+
+    for key in list(st.session_state.keys()):
+
+        if (
+            key.startswith("active_")
+            or key.startswith("preview_section_")
+        ):
+
+            st.session_state.pop(key, None)
+
+    st.session_state.temporary_session_id = str(uuid.uuid4())
+
+    st.switch_page("app.py")
 
 
 # -----------------------------------------
 # WORKSPACE RADIO BUTTONS
 # -----------------------------------------
 
-WORKSPACE_KEYS = ["ws_preview", "ws_tutor", "ws_external"]
+WORKSPACE_KEYS = [
+    "ws_preview",
+    "ws_tutor",
+    "ws_external",
+]
 
 
 def choose_workspace(clicked_key):
-    """Untick the other two buttons when one is clicked."""
 
     for key in WORKSPACE_KEYS:
 
         if key != clicked_key:
+
             st.session_state[key] = None
 
 
 def workspace_button(name, key, description):
-    """One radio button with a bold name and a short description."""
 
     return st.radio(
         name,
@@ -142,40 +261,48 @@ with st.sidebar:
 
     st.header("📚 Learning Documents")
 
-    # -------------------------------------
-    # UPLOAD DOCUMENTS
-    # -------------------------------------
-
     uploaded_files = st.file_uploader(
         "Upload Learning documents",
-        type=["pdf", "pptx", "docx", "txt", "xlsx"],
+        type=[
+            "pdf",
+            "pptx",
+            "docx",
+            "txt",
+            "xlsx",
+        ],
         accept_multiple_files=True,
-        key="training_uploads",
+        key=(
+            f"training_uploads_"
+            f"{st.session_state.document_upload_widget_version}"
+        ),
     )
 
-    if st.button("Save to Library", use_container_width=True):
+    if uploaded_files:
 
-        if uploaded_files:
+        try:
 
-            try:
+            new_document_ids = save_uploaded_files(
+                uploaded_files,
+                session_id,
+            )
 
-                save_uploaded_files(uploaded_files)
+            st.session_state.document_upload_widget_version += 1
 
-                st.success("Documents saved permanently!")
+            st.session_state.active_selection_initialized = False
 
-                st.rerun()
+            st.session_state.active_signature = "__reload__"
 
-            except Exception as error:
+            st.success(
+                f"{len(new_document_ids)} document(s) uploaded successfully."
+            )
 
-                st.error(f"Could not save documents: {error}")
+            st.rerun()
 
-        else:
+        except Exception as error:
 
-            st.warning("Please upload documents first.")
-
-        # -------------------------------------
-    # UPLOAD VIDEO
-    # -------------------------------------
+            st.error(
+                f"Could not upload documents: {error}"
+            )
 
     st.divider()
 
@@ -185,121 +312,83 @@ with st.sidebar:
         "Upload MP4 or MOV video",
         type=["mp4", "mov"],
         accept_multiple_files=False,
-        key="learning_video_upload",
-        help="Maximum video size: 100 MB. Maximum duration: 30 minutes."
+        key=(
+            f"learning_video_upload_"
+            f"{st.session_state.video_upload_widget_version}"
+        ),
+        help=(
+            "Maximum video size: 100 MB. "
+            "Maximum duration: 30 minutes."
+        ),
     )
 
     if st.button(
-        "Generate Transcript and Save Video",
+        "Generate Transcript and Upload Video",
         use_container_width=True,
-        key="save_learning_video"
+        key="save_learning_video",
     ):
 
         if uploaded_video is None:
 
-            st.warning(
-                "Please upload a video first."
-            )
+            st.warning("Please upload a video first.")
+
+        elif uploaded_video.size > 100 * 1024 * 1024:
+
+            st.error("Video size must not exceed 100 MB.")
 
         else:
 
-            if uploaded_video.size > 100 * 1024 * 1024:
+            try:
 
-                st.error(
-                    "Video size must not exceed 100 MB."
-                )
-
-            else:
-
-                try:
-
-                    with st.spinner(
-                        "Checking video and generating transcript using Gemini..."
-                    ):
-
-                        transcript = generate_video_transcript(
-                            uploaded_video
-                        )
-
-                        save_uploaded_video(
-                            uploaded_video,
-                            transcript
-                        )
-
-                    st.success(
-                        "Video and transcript saved successfully!"
-                    )
-
-                    st.session_state.active_selection_initialized = False
-                    st.session_state.active_signature = "__reload__"
-
-                    st.rerun()
-
-                except Exception as error:
-
-                    st.error(
-                        f"Could not process video: {error}"
-                    )
-
-    st.divider()
-
-    # -------------------------------------
-    # SAVED DOCUMENTS
-    # -------------------------------------
-
-    library = get_library_documents()
-
-    st.subheader("📁 Saved Documents")
-
-    if library:
-
-        for document in library:
-
-            name_col, delete_col = st.columns([4, 1])
-
-            with name_col:
-
-                st.write(f"📄 {document['name']}")
-
-            with delete_col:
-
-                if st.button(
-                    "✕",
-                    key=f"delete_{document['id']}",
-                    help="Delete document",
+                with st.spinner(
+                    "Checking video and generating transcript using Gemini..."
                 ):
 
-                    delete_document(document["id"])
+                    transcript = generate_video_transcript(
+                        uploaded_video
+                    )
 
-                    st.session_state.messages = []
-                    st.session_state.document_context = ""
-                    st.session_state.active_signature = ""
-                    st.session_state.document_errors = []
-                    st.session_state.preview_document_id = None
-                    st.session_state.last_question = ""
-                    st.session_state.latest_tutor_audio = None
+                    video_document_id = save_uploaded_video(
+                        uploaded_video,
+                        transcript,
+                        session_id,
+                    )
 
-                    st.session_state.active_selection_initialized = False
+                st.session_state.video_upload_widget_version += 1
 
-                    st.rerun()
+                st.session_state.active_selection_initialized = False
 
-    else:
+                st.session_state.active_signature = "__reload__"
 
-        st.info("No documents saved yet.")
+                st.success(
+                    "Video and transcript uploaded successfully!"
+                )
+
+                st.rerun()
+
+            except Exception as error:
+
+                st.error(
+                    f"Could not process video: {error}"
+                )
 
     st.divider()
 
-    # -------------------------------------
-    # ACTIVE DOCUMENTS
-    # -------------------------------------
+    library = get_library_documents(session_id)
 
     st.subheader("🎯 Selected Documents")
+
+    if st.session_state.selection_save_message:
+
+        st.success(st.session_state.selection_save_message)
+
+        st.session_state.selection_save_message = ""
 
     st.caption(
         "Tick the documents you want the tutor to use."
     )
 
-    current_active = get_active_documents()
+    current_active = get_active_documents(session_id)
 
     if not st.session_state.active_selection_initialized:
 
@@ -341,19 +430,32 @@ with st.sidebar:
             use_container_width=True,
         ):
 
-            save_active_documents(selected_now)
+            try:
 
-            st.session_state.active_signature = "__reload__"
+                saved_ids = save_active_documents(
+                    selected_now,
+                    session_id,
+                )
 
-            st.rerun()
+                st.session_state.active_signature = "__reload__"
+
+                st.session_state.selection_save_message = (
+                    f"{len(saved_ids)} document(s) saved successfully."
+                )
+
+                st.rerun()
+
+            except Exception as error:
+
+                st.error(
+                    f"Could not save selected documents: {error}"
+                )
 
     else:
 
-        st.info(
-            "Upload and save documents to select them here."
-        )
+        st.info("Upload documents to see them here.")
 
-    selected_ids = get_active_documents()
+    selected_ids = get_active_documents(session_id)
 
     # -------------------------------------
     # WORKSPACE VIEW SELECTOR
@@ -366,7 +468,6 @@ with st.sidebar:
     st.markdown(
         """
         <style>
-        /* Bold, larger option names; descriptions stay small */
         [class*="st-key-ws_"] label [data-testid="stMarkdownContainer"] p {
             font-size: 1.1rem !important;
             font-weight: 700 !important;
@@ -376,18 +477,12 @@ with st.sidebar:
         unsafe_allow_html=True,
     )
 
-    # -------------------------------------
-    # 1. DOCUMENT PREVIEW
-    # -------------------------------------
-
     preview_choice = workspace_button(
         "Document Preview",
         "ws_preview",
         "Read selected document and review your selected documents. Browse pages, "
         "slides or worksheets, select text and listen to the content ",
     )
-
-    # The dropdown appears only after Document Preview is clicked
 
     if preview_choice:
 
@@ -405,6 +500,7 @@ with st.sidebar:
             }
 
             preview_names = list(preview_options.keys())
+
             preview_ids = list(preview_options.values())
 
             current_id = st.session_state.preview_document_id
@@ -428,25 +524,14 @@ with st.sidebar:
 
         else:
 
-            st.info(
-                "Select and save an Saved Document to preview it."
-            )
-
-    # -------------------------------------
-    # 2. ASK TUTOR
-    # -------------------------------------
+            st.info("Select a document to preview it.")
 
     tutor_choice = workspace_button(
         "Ask Question From Above Selected Documents",
         "ws_tutor",
         "Consult tutor for questions and answers about"
         "your selected Learning documents.",
-        
     )
-
-    # -------------------------------------
-    # 3. EXTERNAL RESOURCES
-    # -------------------------------------
 
     external_choice = workspace_button(
         "External Resources",
@@ -456,11 +541,11 @@ with st.sidebar:
         "information beyond your uploaded documents.",
     )
 
-    workspace_view = preview_choice or tutor_choice or external_choice
-
-    # -------------------------------------
-    # ANSWER LANGUAGE
-    # -------------------------------------
+    workspace_view = (
+        preview_choice
+        or tutor_choice
+        or external_choice
+    )
 
     st.divider()
 
@@ -469,10 +554,6 @@ with st.sidebar:
         ["English", "Hindi"],
         key="answer_language",
     )
-
-    # -------------------------------------
-    # VIRTUAL HINDI KEYBOARD
-    # -------------------------------------
 
     if language == "Hindi":
 
@@ -499,39 +580,37 @@ with st.sidebar:
                 "into the question box."
             )
 
-    # -------------------------------------
-    # CLEAR CHAT
-    # -------------------------------------
-
     st.divider()
 
-    if st.button(
-        "Clear Chat",
-        use_container_width=True,
-    ):
+    if st.button("Clear Chat", use_container_width=True):
 
         st.session_state.messages = []
+
         st.session_state.last_question = ""
+
         st.session_state.latest_tutor_audio = None
 
         st.rerun()
 
 
 # -----------------------------------------
-# LOAD ACTIVE DOCUMENTS
+# LOAD SELECTED DOCUMENTS
 # -----------------------------------------
 
-current_signature = "|".join(
-    sorted(selected_ids)
-)
+current_signature = "|".join(sorted(selected_ids))
 
 if current_signature != st.session_state.active_signature:
 
     st.session_state.messages = []
+
     st.session_state.document_context = ""
+
     st.session_state.active_signature = current_signature
+
     st.session_state.document_errors = []
+
     st.session_state.last_question = ""
+
     st.session_state.latest_tutor_audio = None
 
     if selected_ids:
@@ -541,7 +620,8 @@ if current_signature != st.session_state.active_signature:
             try:
 
                 active_files = load_selected_documents(
-                    selected_ids
+                    selected_ids,
+                    session_id,
                 )
 
                 document_text, errors = extract_documents(
@@ -549,6 +629,7 @@ if current_signature != st.session_state.active_signature:
                 )
 
                 st.session_state.document_context = document_text
+
                 st.session_state.document_errors = errors
 
             except Exception as error:
@@ -573,7 +654,9 @@ for error in st.session_state.document_errors:
 
 if workspace_view is None:
 
-    st.info("👈 Choose a workspace from the sidebar to get started.")
+    st.info(
+        "👈 Choose a workspace from the sidebar to get started."
+    )
 
     st.stop()
 
@@ -590,10 +673,8 @@ if workspace_view == "External Resources":
         "Search the web using your preferred search engine."
     )
 
-
     search_query = st.text_input(
         "What would you like to search?",
-        value=st.session_state.last_question,
         key="external_workspace_query",
         placeholder="Enter your question or search topic...",
     )
@@ -647,269 +728,412 @@ if workspace_view == "External Resources":
 
 if workspace_view == "Document Preview":
 
-    if selected_ids and st.session_state.preview_document_id:
+    preview_document_id = st.session_state.preview_document_id
 
-        preview_files = load_selected_documents(
-            [st.session_state.preview_document_id]
+    if selected_ids and preview_document_id:
+
+        preview_cache = st.session_state.setdefault(
+            "_preview_sections_cache",
+            {}
         )
 
-        if preview_files:
+        cache_key = str(preview_document_id)
 
-            preview_file = preview_files[0]
+        preview_sections = preview_cache.get(cache_key)
 
-            st.subheader(
-                f"👁️ Preview: {preview_file.name}"
+        preview_name = next(
+            (
+                document["name"]
+                for document in library
+                if document["id"] == preview_document_id
+            ),
+            "Selected document",
+        )
+
+        if preview_sections is None:
+
+            preview_files = load_selected_documents(
+                [preview_document_id],
+                session_id,
             )
 
-            try:
+            if preview_files:
 
-                preview_sections = get_preview_sections(
-                    preview_file
-                )
+                preview_file = preview_files[0]
 
-                if preview_sections:
+                preview_name = preview_file.name
 
-                    section_titles = [
-                        title
-                        for title, content in preview_sections
-                    ]
+                try:
 
-                    selected_section_index = st.selectbox(
-                        "Choose a page, slide, paragraph, line, worksheet or video transcript",
-                        range(len(section_titles)),
-                        format_func=lambda index: section_titles[index],
-                        key=(
-                            f"preview_section_"
-                            f"{st.session_state.preview_document_id}"
-                        ),
+                    with st.spinner(
+                        "Preparing document preview..."
+                    ):
+
+                        preview_sections = get_cached_preview_sections(
+                            preview_document_id,
+                            preview_file,
+                        )
+
+                except Exception as error:
+
+                    st.warning(
+                        f"Could not preview this document: {error}"
                     )
 
-                    section_title, section_text = preview_sections[
-                        selected_section_index
-                    ]
+                    preview_sections = None
 
-                    if section_text.strip():
+            else:
 
-                        safe_title = escape(section_title)
-                        safe_text = escape(section_text)
+                st.warning(
+                    "The selected preview document could not be loaded."
+                )
 
-                        # Detect Hindi or English from preview text only.
-                        # This does not use the Answer Language dropdown.
+        if preview_sections is not None:
 
-                        hindi_characters = sum(
-                            1 for char in section_text
-                            if "\u0900" <= char <= "\u097F"
-                        )
+            st.subheader(f"👁️ Preview: {preview_name}")
 
-                        speech_language = (
-                            "hi-IN"
-                            if hindi_characters > 0
-                            else "en-US"
-                        )
+            if preview_sections:
 
-                        preview_html = f"""
+                section_titles = [
+                    title
+                    for title, content in preview_sections
+                ]
+
+                selected_section_index = st.selectbox(
+                    "Choose a page, slide, paragraph, line, worksheet or video transcript",
+                    range(len(section_titles)),
+                    format_func=lambda index: section_titles[index],
+                    key=f"preview_section_{preview_document_id}",
+                )
+
+                section_title, section_text = preview_sections[
+                    selected_section_index
+                ]
+
+                if section_text.strip():
+
+                    safe_title = escape(section_title)
+
+                    safe_text = escape(section_text)
+
+                    hindi_characters = sum(
+                        1 for char in section_text
+                        if "\u0900" <= char <= "\u097F"
+                    )
+
+                    speech_language = (
+                        "hi-IN"
+                        if hindi_characters > 0
+                        else "en-US"
+                    )
+
+                    preview_html = f"""
+                    <div style="
+                        font-family: Arial, sans-serif;
+                        background: white;
+                        border: 1px solid #dfe4ea;
+                        border-radius: 8px;
+                        padding: 16px;
+                        color: #263445;
+                    ">
+
                         <div style="
-                            font-family: Arial, sans-serif;
-                            background: white;
-                            border: 1px solid #dfe4ea;
-                            border-radius: 8px;
-                            padding: 16px;
-                            color: #263445;
+                            font-weight:700;
+                            margin-bottom:12px;
+                        ">
+                            {safe_title}
+                        </div>
+
+                        <div
+                            id="previewText"
+                            style="
+                                max-height:360px;
+                                overflow:auto;
+                                line-height:1.7;
+                                white-space:pre-wrap;
+                                user-select:text;
+                                padding:10px;
+                                border:1px solid #eeeeee;
+                            "
+                        >{safe_text}</div>
+
+                        <div style="
+                            display:flex;
+                            flex-wrap:wrap;
+                            gap:8px;
+                            margin-top:14px;
                         ">
 
-                            <div style="
-                                font-weight:700;
-                                margin-bottom:12px;
-                            ">
-                                {safe_title}
-                            </div>
+                            <button onclick="readSelectedText()">
+                                🔊 Read Selected Text
+                            </button>
 
-                            <div
-                                id="previewText"
-                                style="
-                                    max-height:360px;
-                                    overflow:auto;
-                                    line-height:1.7;
-                                    white-space:pre-wrap;
-                                    user-select:text;
-                                    padding:10px;
-                                    border:1px solid #eeeeee;
-                                "
-                            >{safe_text}</div>
+                            <button onclick="readCompleteSection()">
+                                ▶ Read Complete Section
+                            </button>
 
-                            <div style="
-                                display:flex;
-                                flex-wrap:wrap;
-                                gap:8px;
-                                margin-top:14px;
-                            ">
+                            <button onclick="window.speechSynthesis.pause()">
+                                ⏸ Pause
+                            </button>
 
-                                <button onclick="readSelectedText()">
-                                    🔊 Read Selected Text
-                                </button>
+                            <button onclick="window.speechSynthesis.resume()">
+                                ▶ Resume
+                            </button>
 
-                                <button onclick="readCompleteSection()">
-                                    ▶ Read Complete Section
-                                </button>
+                            <button onclick="stopPreviewSpeech()">
+                                ■ Stop
+                            </button>
 
-                                <button onclick="speechSynthesis.pause()">
-                                    ⏸ Pause
-                                </button>
+                            <label>
+                                Speed:
 
-                                <button onclick="speechSynthesis.resume()">
-                                    ▶ Resume
-                                </button>
-
-                                <button onclick="speechSynthesis.cancel()">
-                                    ■ Stop
-                                </button>
-
-                                <label>
-                                    Speed:
-
-                                    <select id="speechRate">
-                                        <option value="0.75">0.75x</option>
-                                        <option value="1" selected>1x</option>
-                                        <option value="1.25">1.25x</option>
-                                        <option value="1.5">1.5x</option>
-                                    </select>
-                                </label>
-
-                            </div>
-
-                            <div
-                                id="speechStatus"
-                                style="
-                                    margin-top:10px;
-                                    font-size:12px;
-                                    color:#5b7796;
-                                "
-                            >
-                                Select text with your mouse and click
-                                Read Selected Text.
-                            </div>
+                                <select id="speechRate">
+                                    <option value="0.4">0.4x - Very slow</option>
+                                    <option value="0.5">0.5x - Slow</option>
+                                    <option value="0.6">0.6x</option>
+                                    <option value="0.75">0.75x</option>
+                                    <option value="1" selected>1x - Normal</option>
+                                    <option value="1.25">1.25x</option>
+                                    <option value="1.5">1.5x</option>
+                                </select>
+                            </label>
 
                         </div>
 
-                        <script>
+                        <div
+                            id="speechStatus"
+                            style="
+                                margin-top:10px;
+                                font-size:12px;
+                                color:#5b7796;
+                            "
+                        >
+                            Select text with your mouse and click
+                            Read Selected Text.
+                        </div>
 
-                        const speechLanguage = "{speech_language}";
+                    </div>
 
-                        function speakText(text) {{
+                    <script>
 
-                            if (!text.trim()) {{
+                    const speechLanguage = "{speech_language}";
 
-                                document.getElementById(
-                                    "speechStatus"
-                                ).innerText =
-                                    "Please select some text first.";
+                    let currentUtterance = null;
 
+
+                    // -------------------------------------
+                    // CLEAN TEXT FOR PREVIEW SPEECH ONLY
+                    // -------------------------------------
+
+                    function cleanTextForSpeech(text) {{
+
+                        return text
+
+                            // Remove timestamps from speech,
+                            // but keep them visible in the preview.
+                            .replace(
+                                /^\\s*\\[?\\d{{1,2}}:\\d{{2}}(?::\\d{{2}})?\\]?\\s*/gm,
+                                ""
+                            )
+
+                            .replace(/^\\s{{0,3}}#{{1,6}}\\s*/gm, "")
+
+                            .replace(/\\[([^\\]]+)\\]\\([^)]+\\)/g, "$1")
+
+                            .replace(/`([^`]+)`/g, "$1")
+
+                            .replace(/\\*\\*|__|~~/g, "")
+
+                            .replace(/^\\s*(?:-{{3,}}|_{{3,}}|\\*{{3,}})\\s*$/gm, " ")
+
+                            .replace(/(?<!\\w)-{{2,}}(?!\\w)/g, " ")
+
+                            .replace(/[–—―]+/g, " ")
+
+                            .replace(/^\\s*[-*+]\\s+/gm, "")
+
+                            .replace(/[ \\t]+/g, " ")
+
+                            .replace(/\\n{{3,}}/g, "\\n\\n")
+
+                            .trim();
+                    }}
+
+
+                    // -------------------------------------
+                    // STOP SPEECH
+                    // -------------------------------------
+
+                    function stopPreviewSpeech() {{
+
+                        window.speechSynthesis.cancel();
+
+                        currentUtterance = null;
+
+                        const status = document.getElementById(
+                            "speechStatus"
+                        );
+
+                        if (status) {{
+
+                            status.innerText = "Speech stopped.";
+
+                        }}
+                    }}
+
+
+                    // -------------------------------------
+                    // SPEAK TEXT
+                    // -------------------------------------
+
+                    function speakText(text) {{
+
+                        const cleanedText = cleanTextForSpeech(text);
+
+                        if (!cleanedText) {{
+
+                            document.getElementById(
+                                "speechStatus"
+                            ).innerText =
+                                "Please select some readable text first.";
+
+                            return;
+                        }}
+
+                        stopPreviewSpeech();
+
+                        const utterance =
+                            new SpeechSynthesisUtterance(cleanedText);
+
+                        currentUtterance = utterance;
+
+                        utterance.lang = speechLanguage;
+
+                        const speedSelector = document.getElementById(
+                            "speechRate"
+                        );
+
+                        const selectedRate = speedSelector
+                            ? parseFloat(speedSelector.value)
+                            : 0.5;
+
+                        utterance.rate = selectedRate;
+
+                        utterance.onstart = function() {{
+
+                            if (currentUtterance !== utterance) {{
                                 return;
                             }}
 
-                            window.speechSynthesis.cancel();
+                            document.getElementById(
+                                "speechStatus"
+                            ).innerText =
+                                "Reading aloud at " + selectedRate + "x speed...";
 
-                            const utterance =
-                                new SpeechSynthesisUtterance(text);
+                        }};
 
-                            utterance.lang = speechLanguage;
+                        utterance.onend = function() {{
 
-                            utterance.rate = parseFloat(
-                                document.getElementById(
-                                    "speechRate"
-                                ).value
-                            );
+                            if (currentUtterance !== utterance) {{
+                                return;
+                            }}
 
-                            utterance.onstart = function() {{
+                            currentUtterance = null;
 
-                                document.getElementById(
-                                    "speechStatus"
-                                ).innerText = "Reading aloud...";
+                            document.getElementById(
+                                "speechStatus"
+                            ).innerText = "Finished reading.";
 
-                            }};
+                        }};
 
-                            utterance.onend = function() {{
+                        utterance.onerror = function() {{
 
-                                document.getElementById(
-                                    "speechStatus"
-                                ).innerText = "Finished reading.";
+                            if (currentUtterance !== utterance) {{
+                                return;
+                            }}
 
-                            }};
+                            currentUtterance = null;
 
-                            utterance.onerror = function() {{
+                            document.getElementById(
+                                "speechStatus"
+                            ).innerText =
+                                "Speech could not be played.";
 
-                                document.getElementById(
-                                    "speechStatus"
-                                ).innerText =
-                                    "Speech could not be played.";
+                        }};
 
-                            }};
+                        window.speechSynthesis.speak(utterance);
+                    }}
 
-                            window.speechSynthesis.speak(utterance);
-                        }}
 
-                        function readSelectedText() {{
+                    // -------------------------------------
+                    // READ SELECTED TEXT
+                    // -------------------------------------
 
-                            const selectedText =
-                                window.getSelection().toString();
+                    function readSelectedText() {{
 
-                            speakText(selectedText);
-                        }}
+                        const selectedText =
+                            window.getSelection().toString();
 
-                        function readCompleteSection() {{
+                        speakText(selectedText);
+                    }}
 
-                            const completeText =
-                                document.getElementById(
-                                    "previewText"
-                                ).innerText;
 
-                            speakText(completeText);
-                        }}
+                    // -------------------------------------
+                    // READ COMPLETE SECTION
+                    // -------------------------------------
 
-                        </script>
-                        """
+                    function readCompleteSection() {{
 
-                        components.html(
-                            preview_html,
-                            height=530,
-                            scrolling=True,
-                        )
+                        const completeText =
+                            document.getElementById(
+                                "previewText"
+                            ).innerText;
 
-                    else:
+                        speakText(completeText);
+                    }}
 
-                        st.info(
-                            "No extractable text is available in this section."
-                        )
+
+                    window.addEventListener(
+                        "pagehide",
+                        stopPreviewSpeech
+                    );
+
+                    window.addEventListener(
+                        "beforeunload",
+                        stopPreviewSpeech
+                    );
+
+                    </script>
+                    """
+
+                    components.html(
+                        preview_html,
+                        height=530,
+                        scrolling=True,
+                    )
 
                 else:
 
                     st.info(
-                        "No readable text was found in this document."
+                        "No extractable text is available in this section."
                     )
 
-            except Exception as error:
+            else:
 
-                st.warning(
-                    f"Could not preview this document: {error}"
+                st.info(
+                    "No readable text was found in this document."
                 )
 
-            if preview_file.name.lower().endswith(".pdf"):
+            if preview_name.lower().endswith(".pdf"):
 
                 st.caption(
-                    "Do not contain "
-                    "selectable text."
+                    "Do not contain selectable text."
                 )
-
-        else:
-
-            st.warning(
-                "The selected preview document could not be loaded."
-            )
 
     else:
 
         st.info(
-            "Please select and save at least one Selected Document "
+            "Please select at least one document "
             "to preview it."
         )
 
@@ -922,11 +1146,12 @@ if workspace_view == "Document Preview":
 
 st.header("💬 Ask Your Tutor")
 
+
 if not selected_ids:
 
     st.info(
         "Select at least one document using the checkboxes "
-        "in the sidebar, then click Save Selected Selection."
+        "in the sidebar, then click Save Selected Document Selection."
     )
 
 elif not st.session_state.document_context.strip():
@@ -941,19 +1166,11 @@ else:
         f"Your tutor is ready! Using {len(selected_ids)} selected document(s)."
     )
 
-    # -------------------------------------
-    # DISPLAY PREVIOUS MESSAGES
-    # -------------------------------------
-
     for message in st.session_state.messages:
 
         with st.chat_message(message["role"]):
 
             st.markdown(message["content"])
-
-    # -------------------------------------
-    # CHAT INPUT
-    # -------------------------------------
 
     question = st.chat_input(
         "Ask something about your learning material..."
@@ -984,9 +1201,9 @@ else:
 
                 try:
 
-                    tutor = SmartTutor()
+                    tutor_crew = get_cached_tutor_crew()
 
-                    result = tutor.crew().kickoff(
+                    result = tutor_crew.kickoff(
                         inputs={
                             "document_context": (
                                 st.session_state.document_context
@@ -1024,6 +1241,7 @@ assistant_messages = [
     if item["role"] == "assistant"
 ]
 
+
 if assistant_messages:
 
     latest_answer = assistant_messages[-1]
@@ -1036,10 +1254,6 @@ if assistant_messages:
         st.columns(4)
     )
 
-    # -------------------------------------
-    # TXT DOWNLOAD
-    # -------------------------------------
-
     with download_col1:
 
         st.download_button(
@@ -1049,10 +1263,6 @@ if assistant_messages:
             mime="text/plain",
             use_container_width=True,
         )
-
-    # -------------------------------------
-    # WORD DOWNLOAD
-    # -------------------------------------
 
     with download_col2:
 
@@ -1073,13 +1283,7 @@ if assistant_messages:
 
         except Exception as error:
 
-            st.error(
-                f"Word export error: {error}"
-            )
-
-    # -------------------------------------
-    # PDF DOWNLOAD
-    # -------------------------------------
+            st.error(f"Word export error: {error}")
 
     with download_col3:
 
@@ -1097,13 +1301,7 @@ if assistant_messages:
 
         except Exception as error:
 
-            st.error(
-                f"PDF export error: {error}"
-            )
-
-    # -------------------------------------
-    # LISTEN TO ANSWER
-    # -------------------------------------
+            st.error(f"PDF export error: {error}")
 
     with listen_col:
 
@@ -1119,9 +1317,7 @@ if assistant_messages:
                     language,
                 )
 
-                st.session_state["latest_tutor_audio"] = (
-                    audio_bytes
-                )
+                st.session_state["latest_tutor_audio"] = audio_bytes
 
             except Exception as error:
 
