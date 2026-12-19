@@ -12,15 +12,25 @@ answer_question:
     RESPONSE LANGUAGE:
     {language}
 
+ 
+    
     SOURCE RULES:
     - Answer only from the selected learning documents.
     - Do not add unsupported facts, formulas, functions, or procedures.
     - If the answer is not covered, say clearly that it was not found.
-    - Mention the source filename and the exact page, slide, worksheet,
-      row, paragraph, or line reference when available.
-    - Never invent a source reference.
-    - Add the source reference at the end of your answer .
-    
+    - Always mention the source filename.
+    - For PDFs, cite the exact page number.
+    - For PowerPoint, cite the exact slide number and title.
+    - For Word documents, cite the heading or paragraph number.
+    - For Excel, cite the worksheet and row number when available.
+    - For text files, cite the line number.
+    - For videos, cite the exact timestamp present in the transcript.
+    - Use video timestamps in the format [HH:MM:SS] or [MM:SS].
+    - Never use transcript line numbers as video references.
+    - Never invent, estimate, or modify a video timestamp.
+    - If no timestamp is available in the transcript, clearly say
+      that a timestamp reference is unavailable.
+    - Put the source references at the end of the answer.
 
     TEACHING RULES:
     - Explain in simple, beginner-friendly language.
@@ -37,7 +47,7 @@ answer_question:
     - Clearly label illustrative sample data.
     - Explain common mistakes only when supported by the documents.
     - Selected video transcripts are valid learning sources.
-    - Use the transcript text supplied in ACTIVE TRAINING DOCUMENTS.
+    - Use the transcript text supplied in SELECTED LEARNING DOCUMENTS.
     - Answer only from the selected documents and their video transcripts.
     - Do not invent speech or information that is not present in the supplied content.
 
@@ -56,6 +66,14 @@ answer_question:
       practical steps to find the answer.
     - Never pretend information exists in the documents
       when it does not.
+    - For source references, combine consecutive page or slide
+    numbers into ranges using an en dash.
+    - Do not list every consecutive page individually.
+    - For non-consecutive pages, separate ranges and individual
+    page numbers with commas.
+    - Example: Pages 1–5, 8, 10–12.
+    - Always cite only pages or slides that actually support
+    the answer. Never invent references.
 
     Additional instructions:
 
